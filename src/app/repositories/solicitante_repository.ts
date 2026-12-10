@@ -70,4 +70,23 @@ export default class SolicitanteRepository {
       throw new Error("Não foi possível salvar o solicitante.");
     }
   }
+
+  async excluirSolicitante(codigo: number): Promise<void> {
+    const codInt = Math.trunc(Number(codigo));
+    if (!Number.isFinite(codInt) || codInt <= 0) {
+      throw new Error("Código do solicitante inválido.");
+    }
+
+    try {
+      const sql = `
+        UPDATE SOLICITANTES
+        SET SOL_ATIVO = 'N'
+        WHERE SOL_CODIGO = ${codInt}
+      `;
+      await api.post("/dataset", { sql });
+    } catch (error) {
+      console.error("Erro ao excluir solicitante:", error);
+      throw new Error("Não foi possível excluir o solicitante.");
+    }
+  }
 }

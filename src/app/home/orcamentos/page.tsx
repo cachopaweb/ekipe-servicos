@@ -109,6 +109,7 @@ function OrcamentosContent() {
   const [solicitanteNome, setSolicitanteNome] = useState<string>("");
   const [solicitantes, setSolicitantes] = useState<SolicitanteModel[]>([]);
   const [showModalNovoSolicitante, setShowModalNovoSolicitante] = useState<boolean>(false);
+  const [focoModalSolicitante, setFocoModalSolicitante] = useState<"cadastro" | "lista">("cadastro");
 
   // Entidades Vinculadas
   const [clienteSelecionado, setClienteSelecionado] = useState<ClienteModel>({
@@ -1200,7 +1201,14 @@ function OrcamentosContent() {
               setIsDirty(true);
             }}
             solicitantes={solicitantes}
-            onOpenNovoSolicitante={() => setShowModalNovoSolicitante(true)}
+            onOpenNovoSolicitante={() => {
+              setFocoModalSolicitante("cadastro");
+              setShowModalNovoSolicitante(true);
+            }}
+            onOpenGerenciarSolicitantes={() => {
+              setFocoModalSolicitante("lista");
+              setShowModalNovoSolicitante(true);
+            }}
           />
 
           {/* Abas de Itens: Serviços vs Produtos (Underline Framed Sheet) */}
@@ -1618,10 +1626,12 @@ function OrcamentosContent() {
         />
       )}
 
-      {/* Modal Cadastro Rápido de Solicitante */}
+      {/* Modal Cadastro Rápido e Gerenciamento de Solicitantes */}
       <ModalCadastroSolicitante
         isOpen={showModalNovoSolicitante}
         onClose={() => setShowModalNovoSolicitante(false)}
+        solicitantes={solicitantes}
+        focoInicial={focoModalSolicitante}
         onSalvo={(novo) => {
           setSolicitantes((prev) => {
             const exists = prev.some((s) => s.SOL_CODIGO === novo.SOL_CODIGO);
@@ -1633,6 +1643,14 @@ function OrcamentosContent() {
           setSolicitanteId(novo.SOL_CODIGO);
           setSolicitanteNome(novo.SOL_NOME);
           setIsDirty(true);
+        }}
+        onExcluido={(codigoExcluido) => {
+          setSolicitantes((prev) => prev.filter((s) => s.SOL_CODIGO !== codigoExcluido));
+          if (solicitanteId === codigoExcluido) {
+            setSolicitanteId(0);
+            setSolicitanteNome("");
+            setIsDirty(true);
+          }
         }}
       />
     </div>

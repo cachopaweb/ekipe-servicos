@@ -54,6 +54,7 @@ interface FormIdentificacaoProps {
   setSolicitanteNome?: (nome: string) => void;
   solicitantes?: SolicitanteModel[];
   onOpenNovoSolicitante?: () => void;
+  onOpenGerenciarSolicitantes?: () => void;
 }
 
 export default function FormIdentificacao({
@@ -84,6 +85,7 @@ export default function FormIdentificacao({
   setSolicitanteNome,
   solicitantes = [],
   onOpenNovoSolicitante,
+  onOpenGerenciarSolicitantes,
 }: FormIdentificacaoProps) {
   // Verifica se a OS aprovada está com prazo estourado (atrasada)
   const isAtrasada = isOrdemAtrasada(statusOrdem, dataPrevisaoConclusao);
@@ -206,11 +208,23 @@ export default function FormIdentificacao({
 
         {/* Solicitante / Coordenador (4 colunas no Desktop) */}
         <div className="lg:col-span-4 flex flex-col">
-          <label className="ek-label flex items-center gap-1.5 h-5 mb-1">
-            <UserCheck className="w-3.5 h-3.5 text-brand shrink-0" />
-            <span>Solicitante (Coordenador)</span>
-            <span className="text-[11px] font-normal text-ek-faint">(opcional)</span>
-          </label>
+          <div className="flex items-center justify-between gap-1.5 h-5 mb-1">
+            <label className="ek-label flex items-center gap-1.5 mb-0">
+              <UserCheck className="w-3.5 h-3.5 text-brand shrink-0" />
+              <span>Solicitante (Coordenador)</span>
+              <span className="text-[11px] font-normal text-ek-faint">(opcional)</span>
+            </label>
+            {(onOpenGerenciarSolicitantes || onOpenNovoSolicitante) && (
+              <button
+                type="button"
+                onClick={onOpenGerenciarSolicitantes || onOpenNovoSolicitante}
+                className="text-[11px] font-medium text-brand hover:underline"
+                title="Gerenciar coordenadores cadastrados"
+              >
+                Gerenciar
+              </button>
+            )}
+          </div>
           <div className="flex gap-1.5">
             <select
               value={solicitanteId || ""}
@@ -223,6 +237,11 @@ export default function FormIdentificacao({
               className="ek-select uppercase cursor-pointer font-medium"
             >
               <option value="">Nenhum solicitante vinculado</option>
+              {solicitanteId > 0 && !solicitanteSelecionado && solicitanteNome && (
+                <option value={solicitanteId}>
+                  {solicitanteNome} (Removido)
+                </option>
+              )}
               {solicitantes.map((sol) => (
                 <option key={sol.SOL_CODIGO} value={sol.SOL_CODIGO}>
                   {sol.SOL_NOME}
@@ -247,7 +266,7 @@ export default function FormIdentificacao({
               type="button"
               onClick={onOpenNovoSolicitante}
               className="ek-btn-primary w-9 px-0 shrink-0"
-              title="Cadastrar Novo Solicitante (+)"
+              title="Cadastrar Novo Solicitante (Coordenador)"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -267,9 +286,13 @@ export default function FormIdentificacao({
                 {solicitanteSelecionado.SOL_REGIAO}
               </span>
             )}
-            {!solicitanteSelecionado && (
+            {!solicitanteSelecionado && solicitanteId > 0 && solicitanteNome ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-ek-raised rounded-[4px] border border-ek-border text-[11px] text-ek-faint">
+                Coordenador removido do cadastro
+              </span>
+            ) : !solicitanteSelecionado ? (
               <span className="text-xs text-ek-faint py-0.5">Opcional para vinculação</span>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -322,13 +345,17 @@ export default function FormIdentificacao({
         </div>
       </div>
 
-      {/* 2.1 Campos Operacionais da OS Aprovada (OM, Pedido de Compras, Previsão de Conclusão e Justificativa) */}
-      {statusOrdem === "APROVADO" && (
+      {/* 2.1 Campos Operacionais da OS Aprovada ou Finalizada (OM, Pedido de Compras, Previsão de Conclusão e Justificativa) */}
+      {(statusOrdem === "APROVADO" || statusOrdem === "FINALIZADO") && (
         <div className="p-3.5 bg-ek-raised rounded-[6px] border border-ek-border flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold text-ek-text flex items-center gap-1.5">
               <FileCheck className="w-4 h-4 text-brand" />
-              <span>Controle Operacional (OS Aprovada)</span>
+              <span>
+                {statusOrdem === "FINALIZADO"
+                  ? "Controle Operacional (OS Finalizada)"
+                  : "Controle Operacional (OS Aprovada)"}
+              </span>
             </span>
             {isAtrasada && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-800 border border-red-200">

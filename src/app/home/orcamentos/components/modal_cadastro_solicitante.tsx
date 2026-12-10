@@ -1,18 +1,23 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { UserCheck, X, Save, Loader2, Phone, MapPin, Trash2, Search } from "lucide-react";
+import { UserCheck, X, Save, Loader2, Phone, MapPin, Search, Pencil, Power, PowerOff } from "lucide-react";
 import { SolicitanteModel } from "@/app/models/solicitante_model";
 import SolicitanteRepository from "@/app/repositories/solicitante_repository";
 import { toastMixin } from "@/app/functions/utils";
 import ModalConfirmacao from "./modal_confirmacao";
 
+type FiltroStatus = "ativos" | "inativos" | "todos";
+
+const isSolicitanteAtivo = (sol: SolicitanteModel): boolean =>
+  (sol.SOL_ATIVO || "S").trim().toUpperCase() !== "N";
+
 interface ModalCadastroSolicitanteProps {
   isOpen: boolean;
   onClose: () => void;
-  onSalvo: (novoSolicitante: SolicitanteModel) => void;
+  onSalvo: (solicitante: SolicitanteModel, isEdicao?: boolean) => void;
   solicitantes: SolicitanteModel[];
-  onExcluido: (codigoExcluido: number) => void;
+  onStatusAlterado: (codigo: number, novoAtivo: "S" | "N") => void;
   focoInicial?: "cadastro" | "lista";
 }
 
@@ -21,7 +26,7 @@ export default function ModalCadastroSolicitante({
   onClose,
   onSalvo,
   solicitantes,
-  onExcluido,
+  onStatusAlterado,
   focoInicial = "cadastro",
 }: ModalCadastroSolicitanteProps) {
   const [nome, setNome] = useState("");
@@ -29,11 +34,17 @@ export default function ModalCadastroSolicitante({
   const [regiao, setRegiao] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [busca, setBusca] = useState("");
-  const [solicitanteParaExcluir, setSolicitanteParaExcluir] = useState<SolicitanteModel | null>(null);
-  const [excluindo, setExcluindo] = useState(false);
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>("ativos");
+  const [editandoSolicitante, setEditandoSolicitante] = useState<SolicitanteModel | null>(null);
+  const [confirmStatus, setConfirmStatus] = useState<{
+    solicitante: SolicitanteModel;
+    novoAtivo: "S" | "N";
+  } | null>(null);
+  const [alterandoStatus, setAlterandoStatus] = useState(false);
 
   const inputNomeRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -41,7 +52,9 @@ export default function ModalCadastroSolicitante({
       setTelefone("");
       setRegiao("");
       setBusca("");
-      setSolicitanteParaExcluir(null);
+      setFiltroStatus("ativos");
+      setEditandoSolicitante(null);
+      setConfirmStatus(null);
       setTimeout(() => {
         if (focoInicial === "lista" && searchInputRef.current) {
           searchInputRef.current.focus();
@@ -52,20 +65,29 @@ export default function ModalCadastroSolicitante({
     }
   }, [isOpen, focoInicial]);
 
+  const totalAtivos = useMemo(
+    () => solicitantes.filter(isSolicitanteAtivo).length,
+    [solicitantes]
+  );
+  const totalInativos = solicitantes.length - totalAtivos;
+
   const solicitantesFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    if (!termo) return solicitantes;
     return solicitantes.filter((sol) => {
+      const ativo = isSolicitanteAtivo(sol);
+      if (filtroStatus === "ativos" && !ativo) return false;
+      if (filtroStatus === "inativos" && ativo) return false;
+      if (!termo) return true;
       const nomeMatch = (sol.SOL_NOME || "").toLowerCase().includes(termo);
       const regiaoMatch = (sol.SOL_REGIAO || "").toLowerCase().includes(termo);
       const telefoneMatch = (sol.SOL_TELEFONE || "").toLowerCase().includes(termo);
       return nomeMatch || regiaoMatch || telefoneMatch;
     });
-  }, [busca, solicitantes]);
+  }, [busca, filtroStatus, solicitantes]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
-      if (solicitanteParaExcluir !== null || excluindo) return;
+      if (confirmStatus !== null || alterandoStatus) return;
       e.preventDefault();
       onClose();
     }
@@ -83,6 +105,22 @@ export default function ModalCadastroSolicitante({
     );
   };
 
+  const handleIniciarEdicao = (sol: SolicitanteModel) => {
+    setEditandoSolicitante(sol);
+    setNome((sol.SOL_NOME || "").toUpperCase());
+    setTelefone(sol.SOL_TELEFONE ? formatTelefone(sol.SOL_TELEFONE) : "");
+    setRegiao((sol.SOL_REGIAO || "").toUpperCase());
+    bodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => inputNomeRef.current?.focus(), 100);
+  };
+
+  const handleCancelarEdicao = () => {
+    setEditandoSolicitante(null);
+    setNome("");
+    setTelefone("");
+    setRegiao("");
+  };
+
   const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nome.trim()) {
@@ -90,27 +128,36 @@ export default function ModalCadastroSolicitante({
       return;
     }
 
+    const isEdicao = Boolean(editandoSolicitante);
     setSalvando(true);
     try {
       const repo = new SolicitanteRepository();
       const salvo = await repo.salvaSolicitante({
+        SOL_CODIGO: editandoSolicitante?.SOL_CODIGO,
         SOL_NOME: nome.trim(),
         SOL_TELEFONE: telefone.trim(),
         SOL_REGIAO: regiao.trim(),
+        SOL_ATIVO: editandoSolicitante?.SOL_ATIVO || "S",
       });
 
       toastMixin.fire({
-        title: "Solicitante cadastrado!",
-        text: `"${salvo.SOL_NOME}" já está disponível para seleção.`,
+        title: isEdicao ? "Coordenador atualizado!" : "Solicitante cadastrado!",
+        text: isEdicao
+          ? `"${salvo.SOL_NOME}" foi atualizado com sucesso.`
+          : `"${salvo.SOL_NOME}" já está disponível para seleção.`,
         icon: "success",
         timer: 1500,
       });
 
-      onSalvo(salvo);
-      onClose();
+      onSalvo(salvo, isEdicao);
+      if (isEdicao) {
+        handleCancelarEdicao();
+      } else {
+        onClose();
+      }
     } catch (error) {
       toastMixin.fire({
-        title: "Erro ao cadastrar",
+        title: isEdicao ? "Erro ao atualizar" : "Erro ao cadastrar",
         text: String(error),
         icon: "error",
       });
@@ -119,31 +166,39 @@ export default function ModalCadastroSolicitante({
     }
   };
 
-  const handleConfirmarExclusao = async () => {
-    if (!solicitanteParaExcluir || excluindo) return;
+  const handleConfirmarAlteracaoStatus = async () => {
+    if (!confirmStatus || alterandoStatus) return;
 
-    setExcluindo(true);
+    const { solicitante, novoAtivo } = confirmStatus;
+    setAlterandoStatus(true);
     try {
       const repo = new SolicitanteRepository();
-      await repo.excluirSolicitante(solicitanteParaExcluir.SOL_CODIGO);
+      await repo.alterarStatusSolicitante(solicitante.SOL_CODIGO, novoAtivo);
+
+      if (editandoSolicitante?.SOL_CODIGO === solicitante.SOL_CODIGO) {
+        setEditandoSolicitante((prev) => (prev ? { ...prev, SOL_ATIVO: novoAtivo } : null));
+      }
 
       toastMixin.fire({
-        title: "Coordenador removido!",
-        text: `"${solicitanteParaExcluir.SOL_NOME}" foi excluído da lista.`,
+        title: novoAtivo === "N" ? "Coordenador inativado!" : "Coordenador reativado!",
+        text:
+          novoAtivo === "N"
+            ? `"${solicitante.SOL_NOME}" não aparecerá mais para novas OS.`
+            : `"${solicitante.SOL_NOME}" voltou a ficar disponível para seleção.`,
         icon: "success",
         timer: 1500,
       });
 
-      onExcluido(solicitanteParaExcluir.SOL_CODIGO);
-      setSolicitanteParaExcluir(null);
+      onStatusAlterado(solicitante.SOL_CODIGO, novoAtivo);
+      setConfirmStatus(null);
     } catch (error) {
       toastMixin.fire({
-        title: "Erro ao apagar",
+        title: novoAtivo === "N" ? "Erro ao inativar" : "Erro ao reativar",
         text: String(error),
         icon: "error",
       });
     } finally {
-      setExcluindo(false);
+      setAlterandoStatus(false);
     }
   };
 
@@ -166,7 +221,7 @@ export default function ModalCadastroSolicitante({
                   Solicitantes (Coordenadores)
                 </h3>
                 <p className="text-xs text-ek-muted">
-                  Cadastre novos coordenadores ou remova cadastros existentes
+                  Cadastre, edite, inative ou reative coordenadores vinculados às OS
                 </p>
               </div>
             </div>
@@ -181,9 +236,24 @@ export default function ModalCadastroSolicitante({
           </div>
 
           {/* Body */}
-          <div className="p-5 overflow-y-auto">
-            {/* Form Cadastro Rápido */}
+          <div ref={bodyRef} className="p-5 overflow-y-auto">
+            {/* Form Cadastro / Edição */}
             <form onSubmit={handleSalvar} className="space-y-3.5">
+              {editandoSolicitante && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[6px] bg-brand-soft border border-brand-border text-brand text-xs font-medium">
+                  <span className="truncate">
+                    Editando coordenador: <strong className="uppercase">{editandoSolicitante.SOL_NOME}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelarEdicao}
+                    className="text-[11px] font-semibold hover:underline shrink-0"
+                  >
+                    Cancelar edição
+                  </button>
+                </div>
+              )}
+
               {/* Nome */}
               <div>
                 <label className="ek-label">
@@ -236,15 +306,15 @@ export default function ModalCadastroSolicitante({
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={onClose}
-                  disabled={salvando || excluindo}
+                  onClick={editandoSolicitante ? handleCancelarEdicao : onClose}
+                  disabled={salvando || alterandoStatus}
                   className="ek-btn-secondary h-8 px-3.5 text-xs"
                 >
-                  Fechar
+                  {editandoSolicitante ? "Cancelar edição" : "Fechar"}
                 </button>
                 <button
                   type="submit"
-                  disabled={salvando || excluindo}
+                  disabled={salvando || alterandoStatus}
                   className="ek-btn-primary h-8 px-4 text-xs"
                 >
                   {salvando ? (
@@ -255,7 +325,7 @@ export default function ModalCadastroSolicitante({
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>Salvar Solicitante</span>
+                      <span>{editandoSolicitante ? "Salvar Alterações" : "Salvar Solicitante"}</span>
                     </>
                   )}
                 </button>
@@ -264,10 +334,32 @@ export default function ModalCadastroSolicitante({
 
             {/* Listagem de Coordenadores Cadastrados */}
             <div className="border-t border-ek-rule pt-4 mt-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold text-ek-text">
-                  Coordenadores Cadastrados ({solicitantes.length})
+                  Coordenadores Cadastrados
                 </h4>
+                <div className="flex flex-wrap items-center gap-1 bg-ek-raised border border-ek-border p-1 rounded-[6px] text-[11px] font-medium text-ek-muted">
+                  {(
+                    [
+                      { value: "ativos", label: `Ativos (${totalAtivos})` },
+                      { value: "inativos", label: `Inativos (${totalInativos})` },
+                      { value: "todos", label: `Todos (${solicitantes.length})` },
+                    ] as const
+                  ).map((opcao) => (
+                    <button
+                      key={opcao.value}
+                      type="button"
+                      onClick={() => setFiltroStatus(opcao.value)}
+                      className={`px-2.5 py-0.5 rounded-[4px] transition-colors ${
+                        filtroStatus === opcao.value
+                          ? "bg-white text-ek-text border border-ek-border font-semibold"
+                          : "hover:text-ek-text"
+                      }`}
+                    >
+                      {opcao.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {solicitantes.length > 0 && (
@@ -290,49 +382,106 @@ export default function ModalCadastroSolicitante({
                 </div>
               ) : solicitantesFiltrados.length === 0 ? (
                 <div className="py-5 px-3 text-center text-xs text-ek-muted border border-dashed border-ek-border rounded-[6px] bg-ek-raised/50">
-                  Nenhum coordenador encontrado.
+                  {!busca.trim() && filtroStatus === "ativos"
+                    ? "Nenhum coordenador ativo cadastrado."
+                    : !busca.trim() && filtroStatus === "inativos"
+                      ? "Nenhum coordenador inativo."
+                      : "Nenhum coordenador encontrado para o filtro."}
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto divide-y divide-ek-rule border border-ek-border rounded-[6px]">
-                  {solicitantesFiltrados.map((sol) => (
-                    <div
-                      key={sol.SOL_CODIGO}
-                      className="flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-ek-raised/70 transition-colors"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-ek-text uppercase truncate">
-                          {sol.SOL_NOME}
-                        </div>
-                        {(sol.SOL_REGIAO || sol.SOL_TELEFONE) && (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[11px] text-ek-muted">
-                            {sol.SOL_REGIAO && (
-                              <span className="inline-flex items-center gap-1 uppercase truncate">
-                                <MapPin className="w-3 h-3 text-ek-faint shrink-0" />
-                                <span className="truncate">{sol.SOL_REGIAO}</span>
-                              </span>
-                            )}
-                            {sol.SOL_TELEFONE && (
-                              <span className="inline-flex items-center gap-1 tabular-nums">
-                                <Phone className="w-3 h-3 text-ek-faint shrink-0" />
-                                {sol.SOL_TELEFONE}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setSolicitanteParaExcluir(sol)}
-                        disabled={excluindo}
-                        title={`Apagar coordenador ${sol.SOL_NOME}`}
-                        aria-label={`Apagar coordenador ${sol.SOL_NOME}`}
-                        className="p-1.5 rounded-[6px] text-ek-muted hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 disabled:opacity-50"
+                  {solicitantesFiltrados.map((sol) => {
+                    const ativo = isSolicitanteAtivo(sol);
+                    return (
+                      <div
+                        key={sol.SOL_CODIGO}
+                        className={`flex items-center justify-between gap-2.5 px-3 py-2 transition-colors ${
+                          editandoSolicitante?.SOL_CODIGO === sol.SOL_CODIGO
+                            ? "bg-brand-soft/60"
+                            : "hover:bg-ek-raised/70"
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-xs font-medium uppercase truncate ${
+                                ativo ? "text-ek-text" : "text-ek-muted"
+                              }`}
+                            >
+                              {sol.SOL_NOME}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[10px] font-semibold uppercase shrink-0 ${
+                                ativo
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-rose-50 text-rose-700 border border-rose-200"
+                              }`}
+                            >
+                              {ativo ? "ATIVO" : "INATIVO"}
+                            </span>
+                          </div>
+                          {(sol.SOL_REGIAO || sol.SOL_TELEFONE) && (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[11px] text-ek-muted">
+                              {sol.SOL_REGIAO && (
+                                <span className="inline-flex items-center gap-1 uppercase truncate">
+                                  <MapPin className="w-3 h-3 text-ek-faint shrink-0" />
+                                  <span className="truncate">{sol.SOL_REGIAO}</span>
+                                </span>
+                              )}
+                              {sol.SOL_TELEFONE && (
+                                <span className="inline-flex items-center gap-1 tabular-nums">
+                                  <Phone className="w-3 h-3 text-ek-faint shrink-0" />
+                                  {sol.SOL_TELEFONE}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleIniciarEdicao(sol)}
+                            disabled={salvando || alterandoStatus}
+                            title={`Editar coordenador ${sol.SOL_NOME}`}
+                            aria-label={`Editar coordenador ${sol.SOL_NOME}`}
+                            className="p-1.5 rounded-[6px] text-ek-muted hover:text-brand hover:bg-brand-soft transition-colors disabled:opacity-50"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          {ativo ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmStatus({ solicitante: sol, novoAtivo: "N" })
+                              }
+                              disabled={salvando || alterandoStatus}
+                              title={`Inativar coordenador ${sol.SOL_NOME}`}
+                              aria-label={`Inativar coordenador ${sol.SOL_NOME}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-[6px] transition-colors disabled:opacity-50"
+                            >
+                              <PowerOff className="w-3 h-3" />
+                              <span>Inativar</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmStatus({ solicitante: sol, novoAtivo: "S" })
+                              }
+                              disabled={salvando || alterandoStatus}
+                              title={`Ativar coordenador ${sol.SOL_NOME}`}
+                              aria-label={`Ativar coordenador ${sol.SOL_NOME}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-[6px] transition-colors disabled:opacity-50"
+                            >
+                              <Power className="w-3 h-3" />
+                              <span>Ativar</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -341,20 +490,22 @@ export default function ModalCadastroSolicitante({
       </div>
 
       <ModalConfirmacao
-        isOpen={Boolean(solicitanteParaExcluir)}
+        isOpen={Boolean(confirmStatus)}
         onClose={() => {
-          if (!excluindo) setSolicitanteParaExcluir(null);
+          if (!alterandoStatus) setConfirmStatus(null);
         }}
-        onConfirm={handleConfirmarExclusao}
-        title="Apagar Coordenador"
+        onConfirm={handleConfirmarAlteracaoStatus}
+        title={confirmStatus?.novoAtivo === "N" ? "Inativar Coordenador" : "Reativar Coordenador"}
         message={
-          solicitanteParaExcluir
-            ? `Tem certeza de que deseja apagar o coordenador "${solicitanteParaExcluir.SOL_NOME}"? Ele não aparecerá mais na lista de seleção.`
+          confirmStatus
+            ? confirmStatus.novoAtivo === "N"
+              ? `Tem certeza de que deseja inativar o coordenador "${confirmStatus.solicitante.SOL_NOME}"? Ele deixará de aparecer para novas OS, mas continuará visível nas ordens antigas já vinculadas.`
+              : `Tem certeza de que deseja reativar o coordenador "${confirmStatus.solicitante.SOL_NOME}"? Ele voltará a ficar disponível para seleção nas ordens de serviço.`
             : ""
         }
-        type="danger"
-        confirmText="Sim, Apagar"
-        isLoading={excluindo}
+        type={confirmStatus?.novoAtivo === "N" ? "danger" : "success"}
+        confirmText={confirmStatus?.novoAtivo === "N" ? "Sim, Inativar" : "Sim, Ativar"}
+        isLoading={alterandoStatus}
       />
     </>
   );

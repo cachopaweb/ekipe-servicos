@@ -2,12 +2,13 @@ import api from "../services/api";
 import { SolicitanteModel } from "../models/solicitante_model";
 
 export default class SolicitanteRepository {
-  async getSolicitantes(): Promise<SolicitanteModel[]> {
+  async getSolicitantes(incluirInativos: boolean = false): Promise<SolicitanteModel[]> {
     try {
+      const filtroAtivo = incluirInativos ? "" : "WHERE SOL_ATIVO = 'S'";
       const sql = `
         SELECT SOL_CODIGO, SOL_NOME, SOL_TELEFONE, SOL_REGIAO, SOL_ATIVO
         FROM SOLICITANTES
-        WHERE SOL_ATIVO = 'S'
+        ${filtroAtivo}
         ORDER BY SOL_NOME ASC
       `;
       const response = await api.post("/dataset", { sql });
@@ -25,7 +26,8 @@ export default class SolicitanteRepository {
 
   async salvaSolicitante(model: Partial<SolicitanteModel>): Promise<SolicitanteModel> {
     try {
-      let codigo = model.SOL_CODIGO || 0;
+      const isEdicao = Boolean(model.SOL_CODIGO && model.SOL_CODIGO > 0);
+      let codigo = isEdicao ? Math.trunc(Number(model.SOL_CODIGO)) : 0;
       if (!codigo || codigo <= 0) {
         const resMax = await api.post("/dataset", {
           sql: "SELECT COALESCE(MAX(SOL_CODIGO), 0) + 1 AS NOVO_COD FROM SOLICITANTES",
@@ -39,6 +41,8 @@ export default class SolicitanteRepository {
       const nomeLimpo = (model.SOL_NOME || "").trim().toUpperCase().replace(/'/g, "''");
       const foneLimpo = (model.SOL_TELEFONE || "").trim().replace(/'/g, "''");
       const regiaoLimpo = (model.SOL_REGIAO || "").trim().toUpperCase().replace(/'/g, "''");
+      const ativoFlag: "S" | "N" =
+        model.SOL_ATIVO && model.SOL_ATIVO.trim().toUpperCase() === "N" ? "N" : "S";
 
       const sql = `
         UPDATE OR INSERT INTO SOLICITANTES (
@@ -52,18 +56,27 @@ export default class SolicitanteRepository {
           '${nomeLimpo}',
           '${foneLimpo}',
           '${regiaoLimpo}',
-          'S'
+          '${ativoFlag}'
         ) MATCHING (SOL_CODIGO)
       `;
 
       await api.post("/dataset", { sql });
+
+      if (isEdicao) {
+        const sqlSyncOrdens = `
+          UPDATE ORDENS
+          SET ORD_SOLICITANTE_NOME = '${nomeLimpo}'
+          WHERE ORD_SOLICITANTE_ID = ${codigo}
+        `;
+        await api.post("/dataset", { sql: sqlSyncOrdens });
+      }
 
       return {
         SOL_CODIGO: codigo,
         SOL_NOME: (model.SOL_NOME || "").trim().toUpperCase(),
         SOL_TELEFONE: model.SOL_TELEFONE || "",
         SOL_REGIAO: (model.SOL_REGIAO || "").trim().toUpperCase(),
-        SOL_ATIVO: "S",
+        SOL_ATIVO: ativoFlag,
       };
     } catch (error) {
       console.error("Erro ao salvar solicitante:", error);
@@ -71,22 +84,31 @@ export default class SolicitanteRepository {
     }
   }
 
-  async excluirSolicitante(codigo: number): Promise<void> {
+  async alterarStatusSolicitante(codigo: number, ativo: "S" | "N"): Promise<void> {
     const codInt = Math.trunc(Number(codigo));
     if (!Number.isFinite(codInt) || codInt <= 0) {
       throw new Error("Código do solicitante inválido.");
     }
 
+    const flag = ativo === "S" ? "S" : "N";
     try {
       const sql = `
         UPDATE SOLICITANTES
-        SET SOL_ATIVO = 'N'
+        SET SOL_ATIVO = '${flag}'
         WHERE SOL_CODIGO = ${codInt}
       `;
       await api.post("/dataset", { sql });
     } catch (error) {
-      console.error("Erro ao excluir solicitante:", error);
-      throw new Error("Não foi possível excluir o solicitante.");
+      console.error("Erro ao alterar status do solicitante:", error);
+      throw new Error(
+        flag === "S"
+          ? "Não foi possível reativar o solicitante."
+          : "Não foi possível inativar o solicitante."
+      );
     }
+  }
+
+  async excluirSolicitante(codigo: number): Promise<void> {
+    return this.alterarStatusSolicitante(codigo, "N");
   }
 }

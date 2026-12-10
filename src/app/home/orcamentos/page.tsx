@@ -417,12 +417,17 @@ function OrcamentosContent() {
   const carregaSolicitantes = useCallback(async () => {
     try {
       const repository = new SolicitanteRepository();
-      const lista = await repository.getSolicitantes();
+      const lista = await repository.getSolicitantes(true);
       setSolicitantes(lista || []);
     } catch (error) {
       console.error("Erro ao carregar solicitantes:", error);
     }
   }, []);
+
+  const solicitantesAtivos = useMemo(
+    () => solicitantes.filter((s) => (s.SOL_ATIVO || "S").trim().toUpperCase() !== "N"),
+    [solicitantes]
+  );
 
   const carregaUnidadesMed = async () => {
     try {
@@ -1200,7 +1205,7 @@ function OrcamentosContent() {
               setSolicitanteNome(nome);
               setIsDirty(true);
             }}
-            solicitantes={solicitantes}
+            solicitantes={solicitantesAtivos}
             onOpenNovoSolicitante={() => {
               setFocoModalSolicitante("cadastro");
               setShowModalNovoSolicitante(true);
@@ -1632,24 +1637,36 @@ function OrcamentosContent() {
         onClose={() => setShowModalNovoSolicitante(false)}
         solicitantes={solicitantes}
         focoInicial={focoModalSolicitante}
-        onSalvo={(novo) => {
+        onSalvo={(salvo, isEdicao) => {
           setSolicitantes((prev) => {
-            const exists = prev.some((s) => s.SOL_CODIGO === novo.SOL_CODIGO);
-            if (exists) {
-              return prev.map((s) => (s.SOL_CODIGO === novo.SOL_CODIGO ? novo : s));
-            }
-            return [...prev, novo].sort((a, b) => a.SOL_NOME.localeCompare(b.SOL_NOME));
+            const exists = prev.some((s) => s.SOL_CODIGO === salvo.SOL_CODIGO);
+            const nextList = exists
+              ? prev.map((s) => (s.SOL_CODIGO === salvo.SOL_CODIGO ? salvo : s))
+              : [...prev, salvo];
+            return nextList.sort((a, b) => a.SOL_NOME.localeCompare(b.SOL_NOME));
           });
-          setSolicitanteId(novo.SOL_CODIGO);
-          setSolicitanteNome(novo.SOL_NOME);
-          setIsDirty(true);
-        }}
-        onExcluido={(codigoExcluido) => {
-          setSolicitantes((prev) => prev.filter((s) => s.SOL_CODIGO !== codigoExcluido));
-          if (solicitanteId === codigoExcluido) {
-            setSolicitanteId(0);
-            setSolicitanteNome("");
+          if (isEdicao) {
+            if (solicitanteId === salvo.SOL_CODIGO) {
+              setSolicitanteNome(salvo.SOL_NOME);
+            }
+          } else {
+            setSolicitanteId(salvo.SOL_CODIGO);
+            setSolicitanteNome(salvo.SOL_NOME);
             setIsDirty(true);
+          }
+        }}
+        onStatusAlterado={(codigo, novoAtivo) => {
+          setSolicitantes((prev) =>
+            prev.map((s) => (s.SOL_CODIGO === codigo ? { ...s, SOL_ATIVO: novoAtivo } : s))
+          );
+          if (novoAtivo === "N") {
+            const vinculadoNaOrdemSalva =
+              codigoOrdem > 0 && ordem?.ORD_SOLICITANTE_ID === codigo;
+            if (solicitanteId === codigo && !vinculadoNaOrdemSalva) {
+              setSolicitanteId(0);
+              setSolicitanteNome("");
+              setIsDirty(true);
+            }
           }
         }}
       />

@@ -239,7 +239,7 @@ export default function FormIdentificacao({
               <option value="">Nenhum solicitante vinculado</option>
               {solicitanteId > 0 && !solicitanteSelecionado && solicitanteNome && (
                 <option value={solicitanteId}>
-                  {solicitanteNome} (Removido)
+                  {solicitanteNome} (Inativo)
                 </option>
               )}
               {solicitantes.map((sol) => (
@@ -288,7 +288,7 @@ export default function FormIdentificacao({
             )}
             {!solicitanteSelecionado && solicitanteId > 0 && solicitanteNome ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-ek-raised rounded-[4px] border border-ek-border text-[11px] text-ek-faint">
-                Coordenador removido do cadastro
+                Coordenador inativo (vinculado a esta OS)
               </span>
             ) : !solicitanteSelecionado ? (
               <span className="text-xs text-ek-faint py-0.5">Opcional para vinculação</span>

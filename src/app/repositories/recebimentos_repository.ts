@@ -19,6 +19,12 @@ export interface DarBaixaRecebimentoParams {
   funCodigo?: number;
 }
 
+export interface CancelarBaixaRecebimentoParams {
+  recebimento: recebimentosModel;
+  clienteNome: string;
+  funCodigo?: number;
+}
+
 export default class RecebimentosRepository {
   async insererecebimentos(recebimentos: recebimentosModel): Promise<boolean> {
     try {
@@ -173,6 +179,96 @@ export default class RecebimentosRepository {
       return true;
     } catch (e) {
       throw new Error("Erro ao dar baixa no recebimento: " + String(e));
+    }
+  }
+
+  async cancelarBaixaRecebimento(params: CancelarBaixaRecebimentoParams): Promise<boolean> {
+    const { recebimento, clienteNome } = params;
+    if (!recebimento || !recebimento.REC_CODIGO) {
+      throw new Error("Recebimento inválido para cancelar baixa.");
+    }
+    if (Number(recebimento.REC_ESTADO) !== 3) {
+      return true;
+    }
+
+    try {
+      const pedFatRes = await api.post("/dataset", {
+        sql: `SELECT FIRST 1 PF_CODIGO FROM PED_FAT WHERE PF_FAT = ${recebimento.REC_FAT}`,
+      });
+      const pfCodigo = Array.isArray(pedFatRes.data)
+        ? Number(pedFatRes.data[0]?.PF_CODIGO || 0)
+        : Number(pedFatRes.data?.PF_CODIGO || 0);
+
+      const recPgmRes = await api.post("/dataset", {
+        sql: `SELECT FIRST 1 RP_CODIGO, RP_DINHEIRO, RP_CAI FROM REC_PGM WHERE RP_REC = ${recebimento.REC_CODIGO}`,
+      });
+      const recPgmRow = Array.isArray(recPgmRes.data)
+        ? recPgmRes.data[0]
+        : recPgmRes.data;
+
+      const valorEstorno = Number(recPgmRow?.RP_DINHEIRO) || Number(recebimento.REC_VALOR) || 0;
+
+      // 1. Reabre o título em RECEBIMENTOS (REC_ESTADO = 1)
+      await api.post("/dataset", {
+        sql: `UPDATE RECEBIMENTOS
+              SET REC_ESTADO = 1,
+                  REC_SITUACAO = 0,
+                  REC_DATAR = REC_VENCIMENTO
+              WHERE REC_CODIGO = ${recebimento.REC_CODIGO}`,
+      });
+
+      // 2. Reabre a parcela correspondente em PF_PARCELA (sem subquery SELECT)
+      if (pfCodigo > 0) {
+        await api.post("/dataset", {
+          sql: `UPDATE PF_PARCELA
+                SET PP_ESTADO = 1,
+                    PP_VALORPG = 0
+                WHERE PP_DUPLICATA = '${escapeSql(recebimento.REC_DUPLICATA)}'
+                  AND PP_PF = ${pfCodigo}`,
+        });
+      }
+
+      // 3. Registra saída (estorno) no Caixa via INSERE_MOVIMENTACAO
+      if (valorEstorno > 0) {
+        const caixaRepo = new CaixaRepository();
+        const caixa = await caixaRepo.getCodCaixa(1);
+        const caiCodigo = caixa?.CAI_CODIGO || Number(recPgmRow?.RP_CAI) || recebimento.REC_CAI || 1;
+        const codMov = await IncrementaGenerator("GEN_MOV");
+        const movRepo = new MovimentacoesRepository();
+        await movRepo.insereMovimentacoes({
+          MOV_CODIGO: codMov,
+          MOV_CAI: caiCodigo,
+          MOV_CON: 0,
+          MOV_CREDITO: 0,
+          MOV_DEBITO: valorEstorno,
+          MOV_DATA: FormatDate(new Date()),
+          MOV_DATAHORA: dataHoraFormatadaDB(),
+          MOV_DESCRICAO: `ESTORNO OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`,
+          MOV_ESTADO: "A",
+          MOV_NOME: "ORDEM",
+          MOV_ORDENA: codMov,
+          MOV_PLANO: "1.6",
+          MOV_SALDOANT: caixa?.CAI_VALORD || 0,
+          MOV_TIPO: 2,
+          MOV_TROCO: 0,
+          PDV: 1,
+        });
+      }
+
+      // 4. Reseta REC_PGM para estado em aberto (para que nova baixa reutilize o registro)
+      await api.post("/dataset", {
+        sql: `UPDATE REC_PGM
+              SET RP_DATAPGM = NULL,
+                  RP_DINHEIRO = 0,
+                  RP_CHEQUE = 0,
+                  RP_HORA = NULL,
+                  RP_MOV = NULL
+              WHERE RP_REC = ${recebimento.REC_CODIGO}`,
+      });
+
+      return true;
+    } catch (e) {
+      throw new Error("Erro ao cancelar baixa do recebimento: " + String(e));
     }
   }
 }

@@ -213,7 +213,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
             REC_VENCIMENTO: FormatDate(new Date()),
           });
           //se for a vista insere movimentacao
-          if (pp.PP_TP === 0) {
+          if (pp.PP_TP === 0 || pp.PP_ESTADO === 3) {
             const codMov = await IncrementaGenerator('GEN_MOV');
             const repositoryMovimentacao = new MovimentacoesRepository();
             result = await repositoryMovimentacao.insereMovimentacoes({

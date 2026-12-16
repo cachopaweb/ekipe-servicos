@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import RelatorioRepository from "@/app/repositories/relatorio_repository";
 import { ItemRelatorioEmpreitada, FiltroRelatorioParams } from "@/app/models/relatorio_model";
+import EmpreitadasServicosModel from "@/app/models/empreitada_servicos_model";
 import { exportarRelatorioParaExcel, exportarRelatorioParaCSV } from "@/app/functions/export_excel";
 import PrintRelatorioEmpreitadas from "@/components/component/print_relatorio_empreitadas";
 import { mascaraMoeda, toastMixin } from "@/app/functions/utils";
@@ -77,6 +78,40 @@ export default function RelatoriosPage() {
   // Dados do relatório
   const [dados, setDados] = useState<ItemRelatorioEmpreitada[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
+  const [tooltipServicos, setTooltipServicos] = useState<{
+    itens: EmpreitadasServicosModel[];
+    left: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!tooltipServicos) return;
+    const limparTooltip = () => setTooltipServicos(null);
+    window.addEventListener("scroll", limparTooltip, true);
+    return () => window.removeEventListener("scroll", limparTooltip, true);
+  }, [tooltipServicos]);
+
+  const handleAbrirTooltipServicos = (
+    e: React.MouseEvent<HTMLDivElement>,
+    itens: EmpreitadasServicosModel[]
+  ) => {
+    const el = e.currentTarget;
+    const isTruncado = el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+    if (!isTruncado && itens.length <= 1) return;
+
+    const rect = el.getBoundingClientRect();
+    const cardWidth = 360;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - cardWidth - 12));
+    const espacoAbaixo = window.innerHeight - rect.bottom;
+
+    setTooltipServicos({
+      itens,
+      left,
+      top: espacoAbaixo > 180 ? rect.bottom + 6 : undefined,
+      bottom: espacoAbaixo <= 180 ? window.innerHeight - rect.top + 6 : undefined,
+    });
+  };
 
   // Ref de impressão
   const printRef = useRef<HTMLDivElement>(null);
@@ -256,7 +291,7 @@ export default function RelatoriosPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-full bg-ek-surface p-4 sm:p-6 lg:p-8">
+    <div className="flex flex-col min-h-full shrink-0 bg-ek-surface p-4 sm:p-6 lg:p-8">
       {/* 1. TOPO: Título, Descrição e Botões de Exportação */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-ek-border">
         <div>
@@ -514,8 +549,8 @@ export default function RelatoriosPage() {
       </div>
 
       {/* 4. TABELA DE REGISTROS */}
-      <div className="ek-card overflow-hidden mt-4 flex-1 flex flex-col">
-        <div className="px-4 py-3 bg-ek-raised border-b border-ek-border flex items-center justify-between">
+      <div className="ek-card overflow-hidden mt-4 mb-6 flex flex-col h-[68vh] min-h-[460px] shrink-0">
+        <div className="px-4 py-3 bg-ek-raised border-b border-ek-border flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-ek-text">
               Atendimentos encontrados
@@ -530,10 +565,10 @@ export default function RelatoriosPage() {
           </span>
         </div>
 
-        <div className="overflow-x-auto flex-1">
+        <div className="overflow-auto flex-1 min-h-0">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-ek-raised text-ek-muted font-semibold text-xs border-b border-ek-border">
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-ek-raised text-ek-muted font-semibold text-xs border-b border-ek-border shadow-[0_1px_0_0_var(--ek-border)]">
                 <th className="py-2.5 px-3 text-center">#</th>
                 <th className="py-2.5 px-3">Protocolo</th>
                 <th className="py-2.5 px-3">Nota fiscal</th>
@@ -615,34 +650,27 @@ export default function RelatoriosPage() {
                         {item.EMP_PEDIDO || "-"}
                       </td>
 
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 max-w-[320px]">
                         {!item.ITENS || item.ITENS.length === 0 ? (
                           <span className="text-ek-faint">Sem serviços discriminados</span>
-                        ) : item.ITENS.length === 1 ? (
-                          <div className="flex items-start gap-1">
-                            <span className="font-medium text-ek-text">
-                              {item.ITENS[0].DESCRICAO}
-                            </span>
-                            {item.ITENS[0].ES_QUANTIDADE ? (
-                              <span className="text-[11px] text-ek-muted font-medium shrink-0 tabular-nums">
-                                ({item.ITENS[0].ES_QUANTIDADE} {item.ITENS[0].ES_UNIDADE || "UN"})
-                              </span>
-                            ) : null}
-                          </div>
                         ) : (
-                          <ul className="space-y-1">
+                          <div
+                            className="line-clamp-2 leading-snug text-ek-text cursor-default"
+                            onMouseEnter={(e) => handleAbrirTooltipServicos(e, item.ITENS!)}
+                            onMouseLeave={() => setTooltipServicos(null)}
+                          >
                             {item.ITENS.map((s, sIdx) => (
-                              <li key={sIdx} className="flex items-start gap-1.5 leading-snug">
-                                <span className="text-brand font-bold">•</span>
+                              <span key={sIdx}>
+                                {sIdx > 0 && <span className="text-brand font-bold mx-1">•</span>}
                                 <span className="font-medium text-ek-text">{s.DESCRICAO}</span>
                                 {s.ES_QUANTIDADE ? (
-                                  <span className="text-[11px] text-ek-muted font-medium shrink-0 tabular-nums">
+                                  <span className="text-[11px] text-ek-muted font-medium ml-1 tabular-nums">
                                     ({s.ES_QUANTIDADE} {s.ES_UNIDADE || "UN"})
                                   </span>
                                 ) : null}
-                              </li>
+                              </span>
                             ))}
-                          </ul>
+                          </div>
                         )}
                       </td>
 
@@ -716,8 +744,8 @@ export default function RelatoriosPage() {
             </tbody>
 
             {dadosFiltrados.length > 0 && (
-              <tfoot>
-                <tr className="bg-ek-raised font-semibold border-t border-ek-border text-ek-text">
+              <tfoot className="sticky bottom-0 z-10">
+                <tr className="bg-ek-raised font-semibold border-t border-ek-border shadow-[0_-1px_0_0_var(--ek-border)] text-ek-text">
                   <td colSpan={6} className="py-3 px-3 text-xs text-ek-muted">
                     Totais consolidados ({dadosFiltrados.length} atendimentos)
                   </td>
@@ -751,6 +779,38 @@ export default function RelatoriosPage() {
           coordenadorNome={coordenador || undefined}
         />
       </div>
+
+      {tooltipServicos && (
+        <div
+          className="fixed z-50 pointer-events-none w-[360px] max-w-[calc(100vw-24px)] bg-white border border-ek-border rounded-[8px] shadow-xl p-3 text-xs"
+          style={{
+            left: tooltipServicos.left,
+            top: tooltipServicos.top,
+            bottom: tooltipServicos.bottom,
+          }}
+        >
+          <div className="text-[11px] font-semibold text-ek-muted border-b border-ek-rule pb-1.5 mb-2">
+            Serviços ({tooltipServicos.itens.length})
+          </div>
+          <ul className="space-y-1.5">
+            {tooltipServicos.itens.map((s, sIdx) => (
+              <li key={sIdx} className="flex items-start gap-1.5 leading-snug">
+                {tooltipServicos.itens.length > 1 && (
+                  <span className="text-brand font-bold shrink-0">•</span>
+                )}
+                <span className="whitespace-pre-wrap break-words font-medium text-ek-text">
+                  {s.DESCRICAO}
+                  {s.ES_QUANTIDADE ? (
+                    <span className="text-[11px] text-ek-muted font-medium ml-1 tabular-nums">
+                      ({s.ES_QUANTIDADE} {s.ES_UNIDADE || "UN"})
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

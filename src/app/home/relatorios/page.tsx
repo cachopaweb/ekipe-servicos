@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useReactToPrint } from "react-to-print";
 import {
   FileSpreadsheet,
+  FileText,
+  Briefcase,
   Printer,
   Download,
   Filter,
@@ -19,11 +21,15 @@ import {
   ExternalLink,
   ChevronRight,
   Layers,
-  ArrowUpDown,
   X,
 } from "lucide-react";
 import RelatorioRepository from "@/app/repositories/relatorio_repository";
-import { ItemRelatorioEmpreitada, FiltroRelatorioParams } from "@/app/models/relatorio_model";
+import {
+  AbaRelatorio,
+  FiltroRelatorioParams,
+  FiltroStatusPagamento,
+  ItemRelatorioEmpreitada,
+} from "@/app/models/relatorio_model";
 import EmpreitadasServicosModel from "@/app/models/empreitada_servicos_model";
 import { exportarRelatorioParaExcel, exportarRelatorioParaCSV } from "@/app/functions/export_excel";
 import PrintRelatorioEmpreitadas from "@/components/component/print_relatorio_empreitadas";
@@ -60,24 +66,95 @@ function formatarDataBr(dataStr?: string): string {
   return dataStr;
 }
 
+function paraDataIso(dataStr?: string): string {
+  if (!dataStr) return "";
+  const limpo = dataStr.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(limpo)) {
+    return limpo.slice(0, 10);
+  }
+  const brMatch = limpo.match(/^(\d{2})[/.](\d{2})[/.](\d{4})$/);
+  if (brMatch) {
+    return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`;
+  }
+  return "";
+}
+
+function formatarStatusOS(estado?: string): { label: string; className: string } {
+  const norm = (estado || "").trim().toUpperCase();
+  if (norm === "FINALIZADO" || norm === "FINALIZADA") {
+    return {
+      label: "Finalizado",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    };
+  }
+  if (norm === "ENTREGUE") {
+    return {
+      label: "Entregue",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    };
+  }
+  if (norm === "ABERTO" || norm === "ABERTA") {
+    return {
+      label: "Aberto",
+      className: "bg-amber-50 text-amber-800 border-amber-200",
+    };
+  }
+  if (norm === "APROVADO" || norm === "APROVADA") {
+    return {
+      label: "Aprovado",
+      className: "bg-sky-50 text-sky-800 border-sky-200",
+    };
+  }
+  if (norm === "ENVIADO" || norm === "ENVIADA") {
+    return {
+      label: "Enviado",
+      className: "bg-sky-50 text-sky-800 border-sky-200",
+    };
+  }
+  if (!norm || norm === "UNDEFINED") {
+    return {
+      label: "-",
+      className: "bg-ek-raised text-ek-faint border-ek-border",
+    };
+  }
+  return {
+    label: norm.charAt(0) + norm.slice(1).toLowerCase(),
+    className: "bg-ek-raised text-ek-muted border-ek-border",
+  };
+}
+
+const ITENS_POR_PAGINA = 100;
+
 export default function RelatoriosPage() {
   const repo = useMemo(() => new RelatorioRepository(), []);
 
+  // Aba ativa ("os" = Recebimentos de Clientes | "empreitadas" = Pagamentos a Fornecedores)
+  const [abaAtiva, setAbaAtiva] = useState<AbaRelatorio>("os");
+  const isOS = abaAtiva === "os";
+
   // Datas padrão: mês atual
   const hoje = useMemo(() => new Date(), []);
+  const hojeIso = useMemo(() => formatarDataIso(hoje), [hoje]);
   const [dataInicio, setDataInicio] = useState<string>(() => getPrimeiroDiaMes(hoje));
   const [dataFim, setDataFim] = useState<string>(() => getUltimoDiaMes(hoje));
   const [clienteId, setClienteId] = useState<number>(0);
+  const [fornecedorId, setFornecedorId] = useState<number>(0);
   const [coordenador, setCoordenador] = useState<string>("");
+  const [statusPagamento, setStatusPagamento] = useState<FiltroStatusPagamento>("nao_pagas");
   const [filtroTexto, setFiltroTexto] = useState<string>("");
 
   // Listas de apoio
   const [listaClientes, setListaClientes] = useState<{ CODIGO: number; NOME: string }[]>([]);
+  const [listaFornecedores, setListaFornecedores] = useState<{ CODIGO: number; NOME: string }[]>([]);
   const [listaCoordenadores, setListaCoordenadores] = useState<string[]>([]);
 
   // Dados do relatório
   const [dados, setDados] = useState<ItemRelatorioEmpreitada[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
+  const [paginaAtual, setPaginaAtual] = useState<number>(1);
+  const [preparandoImpressao, setPreparandoImpressao] = useState<boolean>(false);
+  const reqIdRef = useRef(0);
+
   const [tooltipServicos, setTooltipServicos] = useState<{
     itens: EmpreitadasServicosModel[];
     left: number;
@@ -131,10 +208,17 @@ export default function RelatoriosPage() {
     return c ? c.NOME : undefined;
   }, [clienteId, listaClientes]);
 
+  const fornecedorSelecionadoNome = useMemo(() => {
+    if (!fornecedorId) return undefined;
+    const f = listaFornecedores.find((item) => item.CODIGO === Number(fornecedorId));
+    return f ? f.NOME : undefined;
+  }, [fornecedorId, listaFornecedores]);
+
   // Hook de Impressão nativa do navegador
   const handlePrint = useReactToPrint({
     content: () => printRef.current,
-    documentTitle: `Relatorio_Atendimentos_Ekipe_${dataInicio || "inicio"}_${dataFim || "fim"}`,
+    documentTitle: `Relatorio_${isOS ? "OS" : "Empreitadas"}_Ekipe_${dataInicio || "inicio"}_${dataFim || "fim"}`,
+    onAfterPrint: () => setPreparandoImpressao(false),
     pageStyle: `
       @page {
         size: A4 landscape;
@@ -149,37 +233,87 @@ export default function RelatoriosPage() {
     `,
   });
 
-  // Carrega opções de clientes e coordenadores ao montar a tela
+  const handlePrintRef = useRef(handlePrint);
+  handlePrintRef.current = handlePrint;
+
   useEffect(() => {
-    async function carregarFiltrosIniciais() {
+    if (!preparandoImpressao) return;
+    const raf = requestAnimationFrame(() => {
+      if (printRef.current) {
+        handlePrintRef.current();
+      } else {
+        setPreparandoImpressao(false);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [preparandoImpressao]);
+
+  const trocarAba = (novaAba: AbaRelatorio) => {
+    if (novaAba === abaAtiva) return;
+    setAbaAtiva(novaAba);
+    setClienteId(0);
+    setFornecedorId(0);
+    setCoordenador("");
+    setFiltroTexto("");
+    setStatusPagamento("nao_pagas");
+    setPaginaAtual(1);
+    setTooltipServicos(null);
+  };
+
+  // Carrega opções de clientes e coordenadores/fornecedores ao montar ou trocar de aba
+  useEffect(() => {
+    let cancelado = false;
+    async function carregarFiltros() {
       try {
-        const [clientes, coords] = await Promise.all([
-          repo.getClientesParaRelatorio(),
-          repo.getCoordenadoresParaRelatorio(),
-        ]);
-        setListaClientes(clientes);
-        setListaCoordenadores(coords);
+        if (abaAtiva === "os") {
+          const [clientes, coords] = await Promise.all([
+            repo.getClientesParaRelatorio("os"),
+            repo.getCoordenadoresParaRelatorio("os"),
+          ]);
+          if (cancelado) return;
+          setListaClientes(clientes);
+          setListaCoordenadores(coords);
+        } else {
+          const [clientes, fornecedores] = await Promise.all([
+            repo.getClientesParaRelatorio("empreitadas"),
+            repo.getFornecedoresParaRelatorio(),
+          ]);
+          if (cancelado) return;
+          setListaClientes(clientes);
+          setListaFornecedores(fornecedores);
+        }
       } catch (err) {
         console.error("Erro ao carregar listas de filtros:", err);
       }
     }
-    carregarFiltrosIniciais();
-  }, [repo]);
+    carregarFiltros();
+    return () => {
+      cancelado = true;
+    };
+  }, [repo, abaAtiva]);
 
   // Função principal de busca de dados
   const buscarDados = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     setCarregando(true);
     try {
       const filtros: FiltroRelatorioParams = {
         dataInicio: dataInicio || undefined,
         dataFim: dataFim || undefined,
         clienteId: clienteId > 0 ? Number(clienteId) : undefined,
-        coordenador: coordenador ? coordenador : undefined,
+        fornecedorId: abaAtiva === "empreitadas" && fornecedorId > 0 ? Number(fornecedorId) : undefined,
+        coordenador: abaAtiva === "os" && coordenador ? coordenador : undefined,
       };
 
-      const resultado = await repo.getRelatorioEmpreitadas(filtros);
+      const resultado =
+        abaAtiva === "os"
+          ? await repo.getRelatorioOS(filtros)
+          : await repo.getRelatorioEmpreitadas(filtros);
+
+      if (reqId !== reqIdRef.current) return;
       setDados(resultado);
     } catch (err: any) {
+      if (reqId !== reqIdRef.current) return;
       console.error("Erro ao carregar relatório:", err);
       toastMixin.fire({
         icon: "error",
@@ -187,11 +321,13 @@ export default function RelatoriosPage() {
         text: err?.message || "Ocorreu um erro ao buscar o relatório.",
       });
     } finally {
-      setCarregando(false);
+      if (reqId === reqIdRef.current) {
+        setCarregando(false);
+      }
     }
-  }, [repo, dataInicio, dataFim, clienteId, coordenador]);
+  }, [repo, abaAtiva, dataInicio, dataFim, clienteId, fornecedorId, coordenador]);
 
-  // Executa a busca ao inicializar
+  // Executa a busca ao inicializar e quando filtros mudam
   useEffect(() => {
     buscarDados();
   }, [buscarDados]);
@@ -220,42 +356,76 @@ export default function RelatoriosPage() {
     }
   };
 
-  // Filtragem local rápida por texto
+  // Filtragem local por status de pagamento e texto
   const dadosFiltrados = useMemo(() => {
-    if (!filtroTexto.trim()) return dados;
     const busca = filtroTexto.toLowerCase().trim();
 
     return dados.filter((item) => {
+      const valorTotal = Number(item.EMP_VALOR || 0);
+      const valorQuitado = Number(item.VALOR_RECEBIDO || 0);
+      const estaPago = valorTotal > 0 && valorQuitado >= valorTotal - 0.005;
+      const pagoParcial = valorQuitado > 0 && !estaPago;
+
+      if (statusPagamento === "nao_pagas" && estaPago) return false;
+      if (statusPagamento === "faturadas_aberto") {
+        const temFatura = isOS ? Number(item.ORD_FAT || 0) > 0 : Number(item.EMP_FAT || 0) > 0;
+        if (estaPago || !temFatura) return false;
+      }
+      if (statusPagamento === "pagas" && !estaPago) return false;
+      if (statusPagamento === "parciais" && !pagoParcial) return false;
+
+      if (!busca) return true;
+
+      const empCod = String(item.EMP_CODIGO || "").toLowerCase();
       const protocolo = String(item.EMP_PROTOCOLO || "").toLowerCase();
       const nf = String(item.EMP_NFS || "").toLowerCase();
       const loja = String(item.EMP_LOJA || "").toLowerCase();
       const om = String(item.ORD_OM || "").toLowerCase();
       const pedido = String(item.EMP_PEDIDO || "").toLowerCase();
       const cliente = String(item.CLI_NOME || "").toLowerCase();
+      const fornecedor = String(item.FOR_NOME || "").toLowerCase();
       const coord = String(item.EMP_COORDENADOR || "").toLowerCase();
       const os = String(item.EMP_ORD || "").toLowerCase();
+      const estado = String(item.ORD_ESTADO || "").toLowerCase();
       const servicos = (item.ITENS || []).map((s) => s.DESCRICAO?.toLowerCase() || "").join(" ");
 
       return (
+        empCod.includes(busca) ||
         protocolo.includes(busca) ||
         nf.includes(busca) ||
         loja.includes(busca) ||
         om.includes(busca) ||
         pedido.includes(busca) ||
         cliente.includes(busca) ||
+        fornecedor.includes(busca) ||
         coord.includes(busca) ||
         os.includes(busca) ||
+        estado.includes(busca) ||
         servicos.includes(busca)
       );
     });
-  }, [dados, filtroTexto]);
+  }, [dados, isOS, statusPagamento, filtroTexto]);
 
-  // Cálculos consolidados
+  // Paginação e cálculos consolidados
+  useEffect(() => {
+    setPaginaAtual(1);
+  }, [dadosFiltrados]);
+
+  const totalPaginas = Math.max(1, Math.ceil(dadosFiltrados.length / ITENS_POR_PAGINA));
+  const paginaSegura = Math.min(paginaAtual, totalPaginas);
+  const dadosPaginados = useMemo(() => {
+    const inicio = (paginaSegura - 1) * ITENS_POR_PAGINA;
+    return dadosFiltrados.slice(inicio, inicio + ITENS_POR_PAGINA);
+  }, [dadosFiltrados, paginaSegura]);
+
   const totalAtendimentos = dadosFiltrados.length;
-  const totalServicos = dadosFiltrados.reduce((acc, curr) => acc + (curr.ITENS?.length || 1), 0);
+  const totalServicos = dadosFiltrados.reduce((acc, curr) => acc + (curr.ITENS?.length || 0), 0);
   const totalValorNf = dadosFiltrados.reduce((acc, curr) => acc + (curr.EMP_VALOR || 0), 0);
   const totalRecebido = dadosFiltrados.reduce((acc, curr) => acc + (curr.VALOR_RECEBIDO || 0), 0);
-  const saldoPendente = totalValorNf - totalRecebido;
+  const saldoPendente = dadosFiltrados.reduce(
+    (acc, curr) => acc + Math.max(0, Number(curr.EMP_VALOR || 0) - Number(curr.VALOR_RECEBIDO || 0)),
+    0
+  );
 
   // Ações de Exportação
   const handleExportarExcel = () => {
@@ -266,8 +436,9 @@ export default function RelatoriosPage() {
       });
       return;
     }
-    const nome = `Relatorio_Atendimentos_${dataInicio || "inicio"}_${dataFim || "fim"}`;
-    exportarRelatorioParaExcel(dadosFiltrados, nome);
+    const prefixo = isOS ? "Relatorio_OS" : "Relatorio_Empreitadas";
+    const nome = `${prefixo}_${dataInicio || "inicio"}_${dataFim || "fim"}`;
+    exportarRelatorioParaExcel(dadosFiltrados, nome, abaAtiva);
     toastMixin.fire({
       icon: "success",
       title: "Planilha Excel exportada com sucesso!",
@@ -282,13 +453,16 @@ export default function RelatoriosPage() {
       });
       return;
     }
-    const nome = `Relatorio_Atendimentos_${dataInicio || "inicio"}_${dataFim || "fim"}`;
-    exportarRelatorioParaCSV(dadosFiltrados, nome);
+    const prefixo = isOS ? "Relatorio_OS" : "Relatorio_Empreitadas";
+    const nome = `${prefixo}_${dataInicio || "inicio"}_${dataFim || "fim"}`;
+    exportarRelatorioParaCSV(dadosFiltrados, nome, abaAtiva);
     toastMixin.fire({
       icon: "success",
       title: "Arquivo CSV exportado com sucesso!",
     });
   };
+
+  const totalColunasTabela = 9;
 
   return (
     <div className="flex flex-col min-h-full shrink-0 bg-ek-surface p-4 sm:p-6 lg:p-8">
@@ -298,14 +472,22 @@ export default function RelatoriosPage() {
           <div className="flex items-center gap-1.5 text-xs font-medium text-ek-muted mb-1">
             <span>Relatórios gerenciais</span>
             <ChevronRight className="w-3.5 h-3.5 text-ek-faint" />
-            <span className="text-brand font-semibold">Atendimentos &amp; Empreitadas</span>
+            <span className="text-brand font-semibold">
+              {isOS ? "Ordens de Serviço (Recebimentos)" : "Empreitadas (Pagamentos)"}
+            </span>
           </div>
           <h1 className="text-[22px] font-bold text-ek-text tracking-[-0.02em] flex items-center gap-2.5">
             <span className="inline-block w-1 h-5 rounded-full bg-brand-gold shrink-0" aria-hidden="true" />
-            <span>Relatório de Atendimentos &amp; Empreitadas</span>
+            <span>
+              {isOS
+                ? "Relatório de Ordens de Serviço"
+                : "Relatório de Empreitadas"}
+            </span>
           </h1>
           <p className="text-xs text-ek-muted mt-1 pl-3.5">
-            Consolidação de protocolos, notas fiscais, lojas, pedidos, serviços executados e controle de faturamento
+            {isOS
+              ? "Visão consolidada por OS para controle de serviços, vencimentos e recebimentos de clientes"
+              : "Controle de empreitadas vinculadas, notas fiscais, fornecedores e pagamentos pendentes"}
           </p>
         </div>
 
@@ -335,19 +517,48 @@ export default function RelatoriosPage() {
 
           <button
             type="button"
-            onClick={() => handlePrint()}
-            disabled={carregando || dadosFiltrados.length === 0}
+            onClick={() => setPreparandoImpressao(true)}
+            disabled={carregando || preparandoImpressao || dadosFiltrados.length === 0}
             className="ek-btn-primary disabled:opacity-45 disabled:cursor-not-allowed"
             title="Imprimir relatório ou Salvar em PDF"
           >
             <Printer className="w-4 h-4" />
-            <span>Imprimir / PDF</span>
+            <span>{preparandoImpressao ? "Preparando..." : "Imprimir / PDF"}</span>
           </button>
         </div>
       </div>
 
+      {/* SELETOR DE ABAS */}
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-ek-border pb-3">
+        <button
+          type="button"
+          onClick={() => trocarAba("os")}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[6px] text-xs font-semibold border transition-colors ${
+            isOS
+              ? "bg-brand text-white border-brand shadow-sm"
+              : "bg-ek-raised text-ek-muted border-ek-border hover:text-ek-text hover:bg-ek-active"
+          }`}
+        >
+          <FileText className="w-4 h-4" />
+          <span>Ordens de Serviço (Recebimentos)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => trocarAba("empreitadas")}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[6px] text-xs font-semibold border transition-colors ${
+            !isOS
+              ? "bg-brand text-white border-brand shadow-sm"
+              : "bg-ek-raised text-ek-muted border-ek-border hover:text-ek-text hover:bg-ek-active"
+          }`}
+        >
+          <Briefcase className="w-4 h-4" />
+          <span>Empreitadas (Pagamentos)</span>
+        </button>
+      </div>
+
       {/* 2. PAINEL DE FILTROS */}
-      <div className="ek-card p-4 mt-5">
+      <div className="ek-card p-4 mt-4">
         <div className="flex flex-col gap-3">
           {/* Linha de Atalhos Rápidos de Período */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ek-rule pb-3">
@@ -395,7 +606,7 @@ export default function RelatoriosPage() {
           </div>
 
           {/* Grid de Filtros */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             {/* Data Início */}
             <div>
               <label className="ek-label">Data início</label>
@@ -418,6 +629,25 @@ export default function RelatoriosPage() {
               />
             </div>
 
+            {/* Filtro por Status de Pagamento */}
+            <div>
+              <label className="ek-label flex items-center gap-1">
+                <Filter className="w-3.5 h-3.5 text-ek-faint" />
+                Status de pagamento
+              </label>
+              <select
+                value={statusPagamento}
+                onChange={(e) => setStatusPagamento(e.target.value as FiltroStatusPagamento)}
+                className="ek-select text-xs truncate"
+              >
+                <option value="nao_pagas">Não pagas (pendentes)</option>
+                <option value="faturadas_aberto">Faturadas em aberto</option>
+                <option value="pagas">Pagas (quitadas)</option>
+                <option value="parciais">Parciais</option>
+                <option value="todas">Todas</option>
+              </select>
+            </div>
+
             {/* Filtro por Cliente */}
             <div>
               <label className="ek-label flex items-center gap-1">
@@ -438,25 +668,46 @@ export default function RelatoriosPage() {
               </select>
             </div>
 
-            {/* Filtro por Coordenador */}
-            <div>
-              <label className="ek-label flex items-center gap-1">
-                <UserCheck className="w-3.5 h-3.5 text-ek-faint" />
-                Coordenador
-              </label>
-              <select
-                value={coordenador}
-                onChange={(e) => setCoordenador(e.target.value)}
-                className="ek-select text-xs truncate"
-              >
-                <option value="">Todos os Coordenadores</option>
-                {listaCoordenadores.map((coord, i) => (
-                  <option key={i} value={coord}>
-                    {coord}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Filtro por Coordenador (OS) ou Fornecedor (Empreitadas) */}
+            {isOS ? (
+              <div>
+                <label className="ek-label flex items-center gap-1">
+                  <UserCheck className="w-3.5 h-3.5 text-ek-faint" />
+                  Coordenador
+                </label>
+                <select
+                  value={coordenador}
+                  onChange={(e) => setCoordenador(e.target.value)}
+                  className="ek-select text-xs truncate"
+                >
+                  <option value="">Todos os Coordenadores</option>
+                  {listaCoordenadores.map((coord, i) => (
+                    <option key={i} value={coord}>
+                      {coord}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="ek-label flex items-center gap-1">
+                  <Briefcase className="w-3.5 h-3.5 text-ek-faint" />
+                  Fornecedor
+                </label>
+                <select
+                  value={fornecedorId}
+                  onChange={(e) => setFornecedorId(Number(e.target.value))}
+                  className="ek-select text-xs truncate"
+                >
+                  <option value={0}>Todos os Fornecedores ({listaFornecedores.length})</option>
+                  {listaFornecedores.map((forn) => (
+                    <option key={forn.CODIGO} value={forn.CODIGO}>
+                      {forn.NOME}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Botão de Atualizar Consulta */}
             <div>
@@ -480,7 +731,11 @@ export default function RelatoriosPage() {
                 type="text"
                 value={filtroTexto}
                 onChange={(e) => setFiltroTexto(e.target.value)}
-                placeholder="Busca rápida por Protocolo, NF, OM, Pedido, Loja, Serviço, Coordenador..."
+                placeholder={
+                  isOS
+                    ? "Busca rápida por OS, NF, OM, Pedido, Serviço, Coordenador, Cliente..."
+                    : "Busca rápida por Protocolo, NF, OM, Pedido, Loja, Fornecedor, Serviço, Coordenador..."
+                }
                 className="ek-input pl-9 pr-8 text-xs"
               />
               {filtroTexto && (
@@ -494,7 +749,7 @@ export default function RelatoriosPage() {
               )}
             </div>
 
-            {filtroTexto && (
+            {(filtroTexto || statusPagamento !== "todas") && (
               <span className="text-xs text-ek-muted shrink-0 tabular-nums">
                 Mostrando <b>{dadosFiltrados.length}</b> de <b>{dados.length}</b>
               </span>
@@ -507,7 +762,9 @@ export default function RelatoriosPage() {
       <div className="ek-card mt-4 grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-ek-border">
         <div className="px-4 py-3.5 flex items-center justify-between gap-2">
           <div>
-            <span className="text-xs font-medium text-ek-muted block">Atendimentos</span>
+            <span className="text-xs font-medium text-ek-muted block">
+              {isOS ? "Ordens de Serviço" : "Empreitadas"}
+            </span>
             <span className="text-xl font-bold text-ek-text tabular-nums">{totalAtendimentos}</span>
           </div>
           <Layers className="w-4 h-4 text-brand shrink-0" />
@@ -523,7 +780,9 @@ export default function RelatoriosPage() {
 
         <div className="px-4 py-3.5 flex items-center justify-between gap-2">
           <div>
-            <span className="text-xs font-medium text-ek-muted block">Total faturado (NF)</span>
+            <span className="text-xs font-medium text-ek-muted block">
+              {isOS ? "Total faturado" : "Total empreitadas"}
+            </span>
             <span className="text-lg font-bold text-ek-text tabular-nums">{mascaraMoeda(totalValorNf)}</span>
           </div>
           <DollarSign className="w-4 h-4 text-ek-muted shrink-0" />
@@ -531,7 +790,9 @@ export default function RelatoriosPage() {
 
         <div className="px-4 py-3.5 flex items-center justify-between gap-2">
           <div>
-            <span className="text-xs font-medium text-ek-muted block">Total recebido</span>
+            <span className="text-xs font-medium text-ek-muted block">
+              {isOS ? "Total recebido" : "Total pago"}
+            </span>
             <span className="text-lg font-bold text-emerald-700 tabular-nums">{mascaraMoeda(totalRecebido)}</span>
           </div>
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -539,7 +800,9 @@ export default function RelatoriosPage() {
 
         <div className="px-4 py-3.5 flex items-center justify-between gap-2 col-span-2 lg:col-span-1">
           <div>
-            <span className="text-xs font-medium text-ek-muted block">Saldo pendente</span>
+            <span className="text-xs font-medium text-ek-muted block">
+              {isOS ? "Saldo a receber" : "Saldo a pagar"}
+            </span>
             <span className={`text-lg font-bold tabular-nums ${saldoPendente > 0 ? "text-brand-goldInk" : "text-ek-text"}`}>
               {mascaraMoeda(saldoPendente)}
             </span>
@@ -550,44 +813,66 @@ export default function RelatoriosPage() {
 
       {/* 4. TABELA DE REGISTROS */}
       <div className="ek-card overflow-hidden mt-4 mb-6 flex flex-col h-[68vh] min-h-[460px] shrink-0">
-        <div className="px-4 py-3 bg-ek-raised border-b border-ek-border flex items-center justify-between shrink-0">
+        <div className="px-4 py-3 bg-ek-raised border-b border-ek-border flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-ek-text">
-              Atendimentos encontrados
+              {isOS ? "Ordens encontradas" : "Empreitadas encontradas"}
             </span>
             <span className="text-xs font-semibold px-2 py-0.5 rounded-[6px] bg-brand-soft text-brand border border-brand-border tabular-nums">
               {dadosFiltrados.length}
             </span>
           </div>
 
-          <span className="text-xs text-ek-muted font-medium hidden sm:inline tabular-nums">
-            Período: <b className="text-ek-text">{periodoStr}</b>
-          </span>
+          <div className="flex items-center gap-3 flex-wrap">
+            {totalPaginas > 1 && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPaginaAtual((p) => Math.max(1, p - 1))}
+                  disabled={paginaSegura <= 1}
+                  className="px-2 py-1 rounded-[6px] border border-ek-border bg-white text-ek-text hover:bg-ek-active disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  Anterior
+                </button>
+                <span className="text-ek-muted font-medium tabular-nums px-1">
+                  Página <b className="text-ek-text">{paginaSegura}</b> de <b className="text-ek-text">{totalPaginas}</b>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
+                  disabled={paginaSegura >= totalPaginas}
+                  className="px-2 py-1 rounded-[6px] border border-ek-border bg-white text-ek-text hover:bg-ek-active disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  Próxima
+                </button>
+              </div>
+            )}
+
+            <span className="text-xs text-ek-muted font-medium hidden sm:inline tabular-nums">
+              Período: <b className="text-ek-text">{periodoStr}</b>
+            </span>
+          </div>
         </div>
 
         <div className="overflow-auto flex-1 min-h-0">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10">
               <tr className="bg-ek-raised text-ek-muted font-semibold text-xs border-b border-ek-border shadow-[0_1px_0_0_var(--ek-border)]">
-                <th className="py-2.5 px-3 text-center">#</th>
-                <th className="py-2.5 px-3">Protocolo</th>
-                <th className="py-2.5 px-3">Nota fiscal</th>
-                <th className="py-2.5 px-3 text-center">Loja</th>
-                <th className="py-2.5 px-3">OM</th>
-                <th className="py-2.5 px-3">Pedido compras</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">OS</th>
+                <th className="py-2.5 px-3">{isOS ? "Cliente" : "Fornecedor"}</th>
                 <th className="py-2.5 px-3 min-w-[240px]">Serviço(s)</th>
-                <th className="py-2.5 px-3 text-right">Valor NF</th>
-                <th className="py-2.5 px-3 text-center">Data emissão</th>
-                <th className="py-2.5 px-3 text-right">Recebido</th>
-                <th className="py-2.5 px-3">Coordenador</th>
-                <th className="py-2.5 px-3">Cliente</th>
-                <th className="py-2.5 px-3 text-center">Ações</th>
+                <th className="py-2.5 px-3 text-center whitespace-nowrap">Status</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">NF / Ref.</th>
+                <th className="py-2.5 px-3 text-center whitespace-nowrap">Vencimento</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{isOS ? "Valor total" : "Valor"}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{isOS ? "Recebido" : "Pago"}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{isOS ? "A receber" : "A pagar"}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ek-rule">
               {carregando ? (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-ek-muted">
+                  <td colSpan={totalColunasTabela} className="py-12 text-center text-ek-muted">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <div className="animate-spin rounded-full h-7 w-7 border-2 border-ek-border border-t-brand" />
                       <span className="text-xs font-medium">Buscando dados no servidor...</span>
@@ -596,58 +881,100 @@ export default function RelatoriosPage() {
                 </tr>
               ) : dadosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-ek-muted">
+                  <td colSpan={totalColunasTabela} className="py-12 text-center text-ek-muted">
                     <div className="flex flex-col items-center justify-center gap-1">
                       <FileSpreadsheet className="w-9 h-9 text-ek-faint mb-1" />
                       <span className="text-sm font-semibold text-ek-text">
-                        Nenhum atendimento encontrado
+                        Nenhum registro encontrado
                       </span>
                       <span className="text-xs text-ek-muted">
-                        Tente ajustar os filtros de data, cliente ou termos de busca.
+                        Tente ajustar o status de pagamento, período, filtro ou termos de busca.
                       </span>
                     </div>
                   </td>
                 </tr>
               ) : (
-                dadosFiltrados.map((item, index) => {
+                dadosPaginados.map((item, index) => {
+                  const numeroLinha = (paginaSegura - 1) * ITENS_POR_PAGINA + index + 1;
                   const valorNf = Number(item.EMP_VALOR || 0);
                   const valorRec = Number(item.VALOR_RECEBIDO || 0);
-                  const estaPago = valorRec >= valorNf && valorNf > 0;
-                  const pagoParcial = valorRec > 0 && valorRec < valorNf;
+                  const estaPago = valorNf > 0 && valorRec >= valorNf - 0.005;
+                  const pagoParcial = valorRec > 0 && !estaPago;
+                  const saldoLinha = Math.max(0, valorNf - valorRec);
+                  const estaFaturada = isOS
+                    ? Number(item.ORD_FAT || 0) > 0
+                    : Number(item.EMP_FAT || 0) > 0;
+                  const vencimentoIso = paraDataIso(item.DATA_VENCIMENTO);
+                  const estaVencida = Boolean(vencimentoIso && !estaPago && vencimentoIso < hojeIso);
+                  const statusOsInfo = formatarStatusOS(item.ORD_ESTADO);
+
+                  const refs: string[] = [];
+                  if (item.EMP_NFS) refs.push(`NF ${item.EMP_NFS}`);
+                  if (!isOS && item.EMP_PROTOCOLO) refs.push(`Prot. ${item.EMP_PROTOCOLO}`);
+                  if (!isOS && item.EMP_LOJA) refs.push(`Loja ${item.EMP_LOJA}`);
+                  if (item.ORD_OM) refs.push(`OM ${item.ORD_OM}`);
+                  if (item.EMP_PEDIDO) refs.push(`Ped. ${item.EMP_PEDIDO}`);
 
                   return (
                     <tr
-                      key={`${item.EMP_CODIGO}_${index}`}
+                      key={`${abaAtiva}_${item.EMP_CODIGO}_${numeroLinha}`}
                       className="hover:bg-ek-raised/70 transition-colors"
                     >
-                      <td className="py-2.5 px-3 text-center text-ek-faint font-mono text-xs tabular-nums">
-                        {index + 1}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <Link
+                            href={`/home/orcamentos?ordem=${item.EMP_ORD}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-ek-raised border border-ek-border hover:border-brand-border hover:bg-brand-soft text-ek-text hover:text-brand font-medium text-xs transition-colors tabular-nums"
+                            title={`Abrir OS Nº ${item.EMP_ORD} em nova aba`}
+                          >
+                            <span>OS #{item.EMP_ORD}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </Link>
+                          {!isOS && (
+                            <span className="text-[10px] text-ek-faint font-mono pl-1 tabular-nums">
+                              Emp. #{item.EMP_CODIGO}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
-                      <td className="py-2.5 px-3">
-                        {item.EMP_PROTOCOLO ? (
-                          <span className="font-mono font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded-[6px] border border-brand-border tabular-nums">
-                            {item.EMP_PROTOCOLO}
-                          </span>
+                      <td className="py-2.5 px-3 max-w-[220px]">
+                        {isOS ? (
+                          <>
+                            <div className="text-ek-text font-medium truncate" title={item.CLI_NOME || ""}>
+                              {item.CLI_NOME || "-"}
+                            </div>
+                            {item.EMP_COORDENADOR && (
+                              <div
+                                className="text-[11px] text-ek-muted truncate"
+                                title={`Coordenador: ${item.EMP_COORDENADOR}`}
+                              >
+                                Coord.: {item.EMP_COORDENADOR}
+                              </div>
+                            )}
+                          </>
                         ) : (
-                          <span className="text-ek-faint text-xs">Não informado</span>
+                          <>
+                            <div className="text-ek-text font-medium truncate" title={item.FOR_NOME || ""}>
+                              {item.FOR_NOME || "-"}
+                            </div>
+                            {item.CLI_NOME && (
+                              <div className="text-[11px] text-ek-muted truncate" title={`Cliente: ${item.CLI_NOME}`}>
+                                Cli.: {item.CLI_NOME}
+                              </div>
+                            )}
+                            {item.EMP_COORDENADOR && (
+                              <div
+                                className="text-[10px] text-ek-faint truncate"
+                                title={`Coordenador: ${item.EMP_COORDENADOR}`}
+                              >
+                                Coord.: {item.EMP_COORDENADOR}
+                              </div>
+                            )}
+                          </>
                         )}
-                      </td>
-
-                      <td className="py-2.5 px-3 font-mono font-semibold text-ek-text tabular-nums">
-                        {item.EMP_NFS || "-"}
-                      </td>
-
-                      <td className="py-2.5 px-3 text-center font-mono font-medium text-ek-text tabular-nums">
-                        {item.EMP_LOJA || "-"}
-                      </td>
-
-                      <td className="py-2.5 px-3 font-mono text-ek-muted tabular-nums">
-                        {item.ORD_OM || "-"}
-                      </td>
-
-                      <td className="py-2.5 px-3 font-mono text-ek-muted tabular-nums">
-                        {item.EMP_PEDIDO || "-"}
                       </td>
 
                       <td className="py-2.5 px-3 max-w-[320px]">
@@ -674,12 +1001,95 @@ export default function RelatoriosPage() {
                         )}
                       </td>
 
-                      <td className="py-2.5 px-3 text-right font-semibold text-ek-text tabular-nums">
-                        {mascaraMoeda(valorNf)}
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        {isOS ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-[6px] border text-[11px] font-medium ${statusOsInfo.className}`}
+                            >
+                              {statusOsInfo.label}
+                            </span>
+                            <span
+                              className={`text-[10px] ${
+                                estaFaturada ? "font-semibold text-brand" : "text-ek-faint"
+                              }`}
+                            >
+                              {estaFaturada ? "Faturada" : "Sem fatura"}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-[6px] border text-[11px] font-medium ${
+                                estaFaturada
+                                  ? "bg-brand-soft text-brand border-brand-border"
+                                  : "bg-ek-raised text-ek-faint border-ek-border"
+                              }`}
+                            >
+                              {estaFaturada ? "Faturada" : "Sem fatura"}
+                            </span>
+                            {statusOsInfo.label !== "-" && (
+                              <span className="text-[10px] text-ek-muted">
+                                OS: {statusOsInfo.label}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
-                      <td className="py-2.5 px-3 text-center text-ek-muted tabular-nums">
-                        {formatarDataBr(item.EMP_DATA_EMISSAO)}
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-ek-muted whitespace-nowrap tabular-nums">
+                        {refs.length > 0 ? (
+                          <div className="flex flex-col gap-0.5">
+                            {refs.map((r, rIdx) => (
+                              <span key={rIdx}>{r}</span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-ek-faint">-</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap tabular-nums">
+                        {item.DATA_VENCIMENTO ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className={estaVencida ? "font-semibold text-red-700" : "text-ek-text"}>
+                              {formatarDataBr(item.DATA_VENCIMENTO)}
+                            </span>
+                            {estaVencida && (
+                              <span className="text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded-[4px]">
+                                Vencida
+                              </span>
+                            )}
+                            {!isOS && item.EMP_DATA_EMISSAO && (
+                              <span className="text-[10px] text-ek-faint">
+                                Em.: {formatarDataBr(item.EMP_DATA_EMISSAO)}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center">
+                            <span className="text-ek-faint">-</span>
+                            {isOS ? (
+                              item.EMP_DATA_EMISSAO && (
+                                <span className="text-[10px] text-ek-faint">
+                                  Ab.: {formatarDataBr(item.EMP_DATA_EMISSAO)}
+                                </span>
+                              )
+                            ) : item.EMP_DATA_EMISSAO ? (
+                              <span className="text-[10px] text-ek-faint">
+                                Em.: {formatarDataBr(item.EMP_DATA_EMISSAO)}
+                              </span>
+                            ) : item.ORD_DATA ? (
+                              <span className="text-[10px] text-ek-faint">
+                                Ab.: {formatarDataBr(item.ORD_DATA)}
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 text-right font-semibold text-ek-text tabular-nums whitespace-nowrap">
+                        {mascaraMoeda(valorNf)}
                       </td>
 
                       <td className="py-2.5 px-3 text-right">
@@ -707,35 +1117,12 @@ export default function RelatoriosPage() {
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3">
-                        {item.EMP_COORDENADOR ? (
-                          <span className="px-2 py-0.5 rounded-[6px] bg-ek-raised border border-ek-border text-ek-text font-medium text-[11px] uppercase">
-                            {item.EMP_COORDENADOR}
-                          </span>
-                        ) : (
-                          <span className="text-ek-faint">-</span>
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 text-ek-text font-medium max-w-[180px] truncate" title={item.CLI_NOME || ""}>
-                        {item.CLI_NOME || "-"}
-                      </td>
-
-                      <td className="py-2.5 px-3 text-center">
-                        {item.EMP_ORD ? (
-                          <Link
-                            href={`/home/orcamentos?ordem=${item.EMP_ORD}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-ek-raised border border-ek-border hover:border-brand-border hover:bg-brand-soft text-ek-text hover:text-brand font-medium text-xs transition-colors tabular-nums"
-                            title={`Abrir OS Nº ${item.EMP_ORD} em nova aba`}
-                          >
-                            <span>OS #{item.EMP_ORD}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </Link>
-                        ) : (
-                          <span className="text-ek-faint">-</span>
-                        )}
+                      <td
+                        className={`py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap ${
+                          saldoLinha > 0.005 ? "text-brand-goldInk" : "text-ek-faint"
+                        }`}
+                      >
+                        {mascaraMoeda(saldoLinha)}
                       </td>
                     </tr>
                   );
@@ -746,21 +1133,21 @@ export default function RelatoriosPage() {
             {dadosFiltrados.length > 0 && (
               <tfoot className="sticky bottom-0 z-10">
                 <tr className="bg-ek-raised font-semibold border-t border-ek-border shadow-[0_-1px_0_0_var(--ek-border)] text-ek-text">
-                  <td colSpan={6} className="py-3 px-3 text-xs text-ek-muted">
-                    Totais consolidados ({dadosFiltrados.length} atendimentos)
+                  <td colSpan={2} className="py-3 px-3 text-xs text-ek-muted">
+                    Totais consolidados ({dadosFiltrados.length} {isOS ? "OS" : "empreitadas"})
                   </td>
                   <td className="py-3 px-3 text-ek-muted font-medium text-xs tabular-nums">
                     {totalServicos} serviços
                   </td>
-                  <td className="py-3 px-3 text-right text-sm font-bold tabular-nums">
+                  <td colSpan={3} className="py-3 px-3"></td>
+                  <td className="py-3 px-3 text-right text-sm font-bold tabular-nums whitespace-nowrap">
                     {mascaraMoeda(totalValorNf)}
                   </td>
-                  <td className="py-3 px-3"></td>
-                  <td className="py-3 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums">
+                  <td className="py-3 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums whitespace-nowrap">
                     {mascaraMoeda(totalRecebido)}
                   </td>
-                  <td colSpan={3} className="py-3 px-3 text-right text-xs text-ek-muted font-normal">
-                    Pendente: <b className="font-bold text-brand-goldInk tabular-nums">{mascaraMoeda(saldoPendente)}</b>
+                  <td className="py-3 px-3 text-right text-sm font-bold text-brand-goldInk tabular-nums whitespace-nowrap">
+                    {mascaraMoeda(saldoPendente)}
                   </td>
                 </tr>
               </tfoot>
@@ -769,16 +1156,20 @@ export default function RelatoriosPage() {
         </div>
       </div>
 
-      {/* 5. ELEMENTO OCULTO PARA IMPRESSÃO NATIVA / PDF */}
-      <div className="hidden">
-        <PrintRelatorioEmpreitadas
-          ref={printRef}
-          dados={dadosFiltrados}
-          periodoStr={periodoStr}
-          clienteNome={clienteSelecionadoNome}
-          coordenadorNome={coordenador || undefined}
-        />
-      </div>
+      {/* 5. ELEMENTO OCULTO PARA IMPRESSÃO NATIVA / PDF (montado sob demanda) */}
+      {preparandoImpressao && (
+        <div className="hidden">
+          <PrintRelatorioEmpreitadas
+            ref={printRef}
+            dados={dadosFiltrados}
+            periodoStr={periodoStr}
+            clienteNome={clienteSelecionadoNome}
+            fornecedorNome={!isOS ? fornecedorSelecionadoNome : undefined}
+            coordenadorNome={isOS ? coordenador || undefined : undefined}
+            tipo={abaAtiva}
+          />
+        </div>
+      )}
 
       {tooltipServicos && (
         <div

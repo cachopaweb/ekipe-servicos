@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { ItemRelatorioEmpreitada } from "../models/relatorio_model";
+import { AbaRelatorio, ItemRelatorioEmpreitada } from "../models/relatorio_model";
 
 function formatarServicosExcel(item: ItemRelatorioEmpreitada): string {
   if (!item.ITENS || item.ITENS.length === 0) return "";
@@ -24,80 +24,190 @@ function formatarData(dataStr?: string): string {
   return dataStr;
 }
 
-export function exportarRelatorioParaExcel(dados: ItemRelatorioEmpreitada[], nomeArquivo = "Relatorio_Empreitadas") {
-  const linhas = dados.map((item) => ({
-    "PROTOCOLO DE AGENDAMENTO": item.EMP_PROTOCOLO || "",
-    "NOTA FISCAL": item.EMP_NFS || "",
-    "LOJA": item.EMP_LOJA || "",
-    "OM": item.ORD_OM || "",
-    "PEDIDO DE COMPRAS": item.EMP_PEDIDO || "",
-    "SERVIÇO": formatarServicosExcel(item),
-    "VALOR DA NF (R$)": Number(item.EMP_VALOR || 0),
-    "DATA EMISSÃO": formatarData(item.EMP_DATA_EMISSAO),
-    "RECEBIDO (R$)": Number(item.VALOR_RECEBIDO || 0),
-    "COORDENADOR": item.EMP_COORDENADOR || "",
-    "CLIENTE": item.CLI_NOME || "",
-    "OS Nº": item.EMP_ORD || "",
-  }));
+export function exportarRelatorioParaExcel(
+  dados: ItemRelatorioEmpreitada[],
+  nomeArquivo = "Relatorio_Empreitadas",
+  tipo: AbaRelatorio = "os"
+) {
+  const isOS = tipo === "os";
+
+  const linhas = dados.map((item) => {
+    const valorTotal = Number(item.EMP_VALOR || 0);
+    const valorQuitado = Number(item.VALOR_RECEBIDO || 0);
+    const aReceber = Math.max(0, valorTotal - valorQuitado);
+
+    return isOS
+      ? {
+          "OS Nº": item.EMP_ORD || "",
+          "CLIENTE": item.CLI_NOME || "",
+          "SERVIÇO": formatarServicosExcel(item),
+          "STATUS OS": item.ORD_ESTADO || "",
+          "FATURADA": Number(item.ORD_FAT || 0) > 0 ? "Sim" : "Não",
+          "NOTA FISCAL": item.EMP_NFS || "",
+          "OM": item.ORD_OM || "",
+          "PEDIDO DE COMPRAS": item.EMP_PEDIDO || "",
+          "DATA ABERTURA": formatarData(item.EMP_DATA_EMISSAO),
+          "DATA VENCIMENTO": formatarData(item.DATA_VENCIMENTO),
+          "VALOR TOTAL (R$)": valorTotal,
+          "RECEBIDO (R$)": valorQuitado,
+          "A RECEBER (R$)": aReceber,
+          "COORDENADOR": item.EMP_COORDENADOR || "",
+        }
+      : {
+          "EMP Nº": item.EMP_CODIGO || "",
+          "OS Nº": item.EMP_ORD || "",
+          "FORNECEDOR": item.FOR_NOME || "",
+          "CLIENTE": item.CLI_NOME || "",
+          "SERVIÇO": formatarServicosExcel(item),
+          "FATURADA": Number(item.EMP_FAT || 0) > 0 ? "Sim" : "Não",
+          "NOTA FISCAL": item.EMP_NFS || "",
+          "PROTOCOLO": item.EMP_PROTOCOLO || "",
+          "LOJA": item.EMP_LOJA || "",
+          "OM": item.ORD_OM || "",
+          "PEDIDO DE COMPRAS": item.EMP_PEDIDO || "",
+          "DATA EMISSÃO": formatarData(item.EMP_DATA_EMISSAO),
+          "DATA VENCIMENTO": formatarData(item.DATA_VENCIMENTO),
+          "VALOR (R$)": valorTotal,
+          "PAGO (R$)": valorQuitado,
+          "A PAGAR (R$)": aReceber,
+          "COORDENADOR": item.EMP_COORDENADOR || "",
+        };
+  });
 
   const ws = XLSX.utils.json_to_sheet(linhas);
 
-  // Largura estimada das colunas
-  ws["!cols"] = [
-    { wch: 25 }, // PROTOCOLO DE AGENDAMENTO
-    { wch: 14 }, // NOTA FISCAL
-    { wch: 10 }, // LOJA
-    { wch: 14 }, // OM
-    { wch: 20 }, // PEDIDO DE COMPRAS
-    { wch: 45 }, // SERVIÇO
-    { wch: 18 }, // VALOR DA NF
-    { wch: 14 }, // DATA EMISSÃO
-    { wch: 16 }, // RECEBIDO
-    { wch: 20 }, // COORDENADOR
-    { wch: 35 }, // CLIENTE
-    { wch: 10 }, // OS Nº
-  ];
+  ws["!cols"] = isOS
+    ? [
+        { wch: 10 }, // OS Nº
+        { wch: 35 }, // CLIENTE
+        { wch: 45 }, // SERVIÇO
+        { wch: 14 }, // STATUS OS
+        { wch: 10 }, // FATURADA
+        { wch: 14 }, // NOTA FISCAL
+        { wch: 14 }, // OM
+        { wch: 20 }, // PEDIDO DE COMPRAS
+        { wch: 14 }, // DATA ABERTURA
+        { wch: 16 }, // DATA VENCIMENTO
+        { wch: 18 }, // VALOR TOTAL
+        { wch: 16 }, // RECEBIDO
+        { wch: 16 }, // A RECEBER
+        { wch: 22 }, // COORDENADOR
+      ]
+    : [
+        { wch: 10 }, // EMP Nº
+        { wch: 10 }, // OS Nº
+        { wch: 30 }, // FORNECEDOR
+        { wch: 35 }, // CLIENTE
+        { wch: 45 }, // SERVIÇO
+        { wch: 10 }, // FATURADA
+        { wch: 14 }, // NOTA FISCAL
+        { wch: 18 }, // PROTOCOLO
+        { wch: 12 }, // LOJA
+        { wch: 14 }, // OM
+        { wch: 20 }, // PEDIDO DE COMPRAS
+        { wch: 14 }, // DATA EMISSÃO
+        { wch: 16 }, // DATA VENCIMENTO
+        { wch: 16 }, // VALOR
+        { wch: 16 }, // PAGO
+        { wch: 16 }, // A PAGAR
+        { wch: 20 }, // COORDENADOR
+      ];
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Atendimentos");
+  XLSX.utils.book_append_sheet(wb, ws, isOS ? "Ordens de Serviço" : "Empreitadas");
 
   XLSX.writeFile(wb, `${nomeArquivo}.xlsx`);
 }
 
-export function exportarRelatorioParaCSV(dados: ItemRelatorioEmpreitada[], nomeArquivo = "Relatorio_Empreitadas") {
-  const cabecalhos = [
-    "PROTOCOLO DE AGENDAMENTO",
-    "NOTA FISCAL",
-    "LOJA",
-    "OM",
-    "PEDIDO DE COMPRAS",
-    "SERVIÇO",
-    "VALOR DA NF",
-    "DATA EMISSÃO",
-    "RECEBIDO",
-    "COORDENADOR",
-    "CLIENTE",
-    "OS Nº",
-  ];
+export function exportarRelatorioParaCSV(
+  dados: ItemRelatorioEmpreitada[],
+  nomeArquivo = "Relatorio_Empreitadas",
+  tipo: AbaRelatorio = "os"
+) {
+  const isOS = tipo === "os";
+
+  const cabecalhos = isOS
+    ? [
+        "OS Nº",
+        "CLIENTE",
+        "SERVIÇO",
+        "STATUS OS",
+        "FATURADA",
+        "NOTA FISCAL",
+        "OM",
+        "PEDIDO DE COMPRAS",
+        "DATA ABERTURA",
+        "DATA VENCIMENTO",
+        "VALOR TOTAL",
+        "RECEBIDO",
+        "A RECEBER",
+        "COORDENADOR",
+      ]
+    : [
+        "EMP Nº",
+        "OS Nº",
+        "FORNECEDOR",
+        "CLIENTE",
+        "SERVIÇO",
+        "FATURADA",
+        "NOTA FISCAL",
+        "PROTOCOLO",
+        "LOJA",
+        "OM",
+        "PEDIDO DE COMPRAS",
+        "DATA EMISSÃO",
+        "DATA VENCIMENTO",
+        "VALOR",
+        "PAGO",
+        "A PAGAR",
+        "COORDENADOR",
+      ];
 
   const linhasCsv = dados.map((item) => {
     const servicos = formatarServicosExcel(item).replace(/"/g, '""');
-    const valorNf = Number(item.EMP_VALOR || 0).toFixed(2).replace(".", ",");
-    const valorRec = Number(item.VALOR_RECEBIDO || 0).toFixed(2).replace(".", ",");
+    const valorNum = Number(item.EMP_VALOR || 0);
+    const quitadoNum = Number(item.VALOR_RECEBIDO || 0);
+    const valorTotal = valorNum.toFixed(2).replace(".", ",");
+    const valorQuitado = quitadoNum.toFixed(2).replace(".", ",");
+    const aReceber = Math.max(0, valorNum - quitadoNum).toFixed(2).replace(".", ",");
+
+    if (isOS) {
+      return [
+        `"${item.EMP_ORD || ""}"`,
+        `"${item.CLI_NOME || ""}"`,
+        `"${servicos}"`,
+        `"${item.ORD_ESTADO || ""}"`,
+        `"${Number(item.ORD_FAT || 0) > 0 ? "Sim" : "Não"}"`,
+        `"${item.EMP_NFS || ""}"`,
+        `"${item.ORD_OM || ""}"`,
+        `"${item.EMP_PEDIDO || ""}"`,
+        `"${formatarData(item.EMP_DATA_EMISSAO)}"`,
+        `"${formatarData(item.DATA_VENCIMENTO)}"`,
+        `"${valorTotal}"`,
+        `"${valorQuitado}"`,
+        `"${aReceber}"`,
+        `"${item.EMP_COORDENADOR || ""}"`,
+      ].join(";");
+    }
 
     return [
-      `"${item.EMP_PROTOCOLO || ""}"`,
+      `"${item.EMP_CODIGO || ""}"`,
+      `"${item.EMP_ORD || ""}"`,
+      `"${item.FOR_NOME || ""}"`,
+      `"${item.CLI_NOME || ""}"`,
+      `"${servicos}"`,
+      `"${Number(item.EMP_FAT || 0) > 0 ? "Sim" : "Não"}"`,
       `"${item.EMP_NFS || ""}"`,
+      `"${item.EMP_PROTOCOLO || ""}"`,
       `"${item.EMP_LOJA || ""}"`,
       `"${item.ORD_OM || ""}"`,
       `"${item.EMP_PEDIDO || ""}"`,
-      `"${servicos}"`,
-      `"${valorNf}"`,
       `"${formatarData(item.EMP_DATA_EMISSAO)}"`,
-      `"${valorRec}"`,
+      `"${formatarData(item.DATA_VENCIMENTO)}"`,
+      `"${valorTotal}"`,
+      `"${valorQuitado}"`,
+      `"${aReceber}"`,
       `"${item.EMP_COORDENADOR || ""}"`,
-      `"${item.CLI_NOME || ""}"`,
-      `"${item.EMP_ORD || ""}"`,
     ].join(";");
   });
 

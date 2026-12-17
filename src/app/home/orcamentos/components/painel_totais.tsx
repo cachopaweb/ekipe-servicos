@@ -39,6 +39,8 @@ interface PainelTotaisProps {
   onImprimirCompleto?: () => void;
   onSalvar?: () => void;
   canSave?: boolean;
+  salvando?: boolean;
+  bloquearAcoes?: boolean;
 }
 
 export default function PainelTotais({
@@ -64,6 +66,8 @@ export default function PainelTotais({
   onImprimirCompleto,
   onSalvar,
   canSave,
+  salvando = false,
+  bloquearAcoes = false,
 }: PainelTotaisProps) {
   const subtotal = totalServicos + totalProdutos;
   const totalOS = Math.max(0, subtotal - (valorDesconto || 0));
@@ -128,7 +132,7 @@ export default function PainelTotais({
   };
 
   const isFaturado = codFatura > 0;
-  const canFaturar = !isFaturado && codigoOrdem > 0 && totalItens > 0;
+  const canFaturar = !isFaturado && !bloquearAcoes && codigoOrdem > 0 && totalItens > 0;
 
   return (
     <div className="flex flex-col gap-3 lg:sticky lg:top-6">
@@ -497,11 +501,11 @@ export default function PainelTotais({
             <button
               type="button"
               onClick={onSalvar}
-              disabled={!canSave}
+              disabled={!canSave || salvando}
               className="ek-btn-primary h-9 px-4 text-xs"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Salvar</span>
+              <span>{salvando ? "Salvando..." : "Salvar"}</span>
             </button>
           )}
         </div>

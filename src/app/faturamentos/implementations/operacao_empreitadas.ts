@@ -152,7 +152,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                         PAG_CAI: this.caixaModel!.CAI_CODIGO,
                     });
                     //insere movimentacao caso for a vista
-                    if (pp.PP_TP === -1){
+                    if (pp.PP_TP === -1 || pp.PP_ESTADO === 3){
                         const codMov = await IncrementaGenerator('GEN_MOV');
                         const repositoryMovimentacao = new MovimentacoesRepository();
                         result = await repositoryMovimentacao.insereMovimentacoes({

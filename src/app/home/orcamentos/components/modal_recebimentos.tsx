@@ -8,8 +8,10 @@ import {
   CreditCard,
   Loader2,
   Receipt,
+  RotateCcw,
   X,
 } from "lucide-react";
+import ModalConfirmacao from "./modal_confirmacao";
 import RecebimentosModel from "@/app/models/recebimentos_model";
 import TipoPgmModel from "@/app/models/tipo_pgm_model";
 import RecebimentosRepository from "@/app/repositories/recebimentos_repository";
@@ -45,6 +47,8 @@ export default function ModalRecebimentos({
   const [dataBaixa, setDataBaixa] = useState<string>(() => formatDataInput(new Date()));
   const [formaBaixa, setFormaBaixa] = useState<string>("DINHEIRO");
   const [salvandoBaixa, setSalvandoBaixa] = useState(false);
+  const [paraCancelar, setParaCancelar] = useState<RecebimentosModel | null>(null);
+  const [cancelandoBaixa, setCancelandoBaixa] = useState(false);
 
   const carregarDados = useCallback(async () => {
     setCarregando(true);
@@ -119,6 +123,31 @@ export default function ModalRecebimentos({
       toastMixin.fire("Erro ao dar baixa", String(error), "error");
     } finally {
       setSalvandoBaixa(false);
+    }
+  };
+
+  const confirmarCancelamentoBaixa = async () => {
+    if (!paraCancelar || cancelandoBaixa) return;
+    setCancelandoBaixa(true);
+    try {
+      const recRepo = new RecebimentosRepository();
+      await recRepo.cancelarBaixaRecebimento({
+        recebimento: paraCancelar,
+        clienteNome,
+        funCodigo,
+      });
+      toastMixin.fire(
+        "Baixa cancelada",
+        `Parcela ${paraCancelar.REC_DUPLICATA} reaberta com sucesso!`,
+        "success"
+      );
+      setParaCancelar(null);
+      await carregarDados();
+      onBaixaConcluida();
+    } catch (error) {
+      toastMixin.fire("Erro ao cancelar baixa", String(error), "error");
+    } finally {
+      setCancelandoBaixa(false);
     }
   };
 
@@ -342,6 +371,19 @@ export default function ModalRecebimentos({
                             <Coins className="w-3.5 h-3.5" />
                             <span>Dar Baixa</span>
                           </button>
+                        ) : isQuitado ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelecionado(null);
+                              setParaCancelar(rec);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
+                            title="Reverter baixa e reabrir parcela"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Cancelar Baixa</span>
+                          </button>
                         ) : (
                           <span className="text-xs text-ek-faint">—</span>
                         )}
@@ -360,6 +402,23 @@ export default function ModalRecebimentos({
           Fechar
         </button>
       </div>
+
+      <ModalConfirmacao
+        isOpen={Boolean(paraCancelar)}
+        onClose={() => !cancelandoBaixa && setParaCancelar(null)}
+        onConfirm={confirmarCancelamentoBaixa}
+        title="Cancelar Baixa"
+        message={
+          paraCancelar
+            ? `Deseja cancelar a baixa da parcela ${paraCancelar.REC_DUPLICATA} (${formatCurrency(
+                Number(paraCancelar.REC_VALOR) || 0
+              )})? O título voltará para "Em aberto" e o valor será estornado do caixa.`
+            : ""
+        }
+        type="danger"
+        confirmText="Confirmar Cancelamento"
+        isLoading={cancelandoBaixa}
+      />
     </div>
   );
 }

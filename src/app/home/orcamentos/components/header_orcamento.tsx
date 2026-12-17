@@ -8,6 +8,7 @@ interface HeaderOrcamentoProps {
   statusOrdem: string;
   isAtrasada?: boolean;
   canSave: boolean;
+  salvando?: boolean;
   onOpenPesquisaOS: () => void;
   onNovoOrcamento: () => void;
   onSalvar: () => void;
@@ -20,6 +21,7 @@ export default function HeaderOrcamento({
   statusOrdem,
   isAtrasada = false,
   canSave,
+  salvando = false,
   onOpenPesquisaOS,
   onNovoOrcamento,
   onSalvar,
@@ -128,16 +130,18 @@ export default function HeaderOrcamento({
         <button
           type="button"
           onClick={onSalvar}
-          disabled={!canSave}
+          disabled={!canSave || salvando}
           className="ek-btn-primary h-8 px-3.5 text-xs"
           title={
-            canSave
+            salvando
+              ? "Salvando ordem..."
+              : canSave
               ? "Salvar Ordem"
               : "Adicione ao menos um serviço ou produto para salvar"
           }
         >
           <Save className="w-3.5 h-3.5" />
-          <span>Salvar</span>
+          <span>{salvando ? "Salvando..." : "Salvar"}</span>
         </button>
       </div>
     </header>

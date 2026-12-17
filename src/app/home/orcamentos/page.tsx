@@ -92,6 +92,8 @@ function OrcamentosContent() {
   const [foiFaturado, setFoiFaturado] = useState<boolean>(false);
   const [buscouOrdem, setBuscouOrdem] = useState<boolean>(false);
   const [carregandoOrdem, setCarregandoOrdem] = useState<boolean>(false);
+  const [salvando, setSalvando] = useState<boolean>(false);
+  const salvandoRef = useRef<boolean>(false);
 
   // Observações
   const [solicitacao, setSolicitacao] = useState<string>("");
@@ -529,12 +531,12 @@ function OrcamentosContent() {
     } else if (skipNextLoadRef.current) {
       skipNextLoadRef.current = false;
     } else {
-      // Limpa resíduos da OS anterior imediatamente ao trocar para outra OS
-      setTotalPago(0);
-      setErroTotalPago(false);
+      // Limpa integralmente resíduos da OS anterior antes de buscar outra OS
       if (ordem?.ORD_CODIGO !== codigoOrdem) {
-        setObs("");
-        setObs_adm("");
+        limparCamposOrdem();
+      } else {
+        setTotalPago(0);
+        setErroTotalPago(false);
       }
       buscaOrdemServidor();
     }
@@ -659,12 +661,11 @@ function OrcamentosContent() {
     }
   };
 
-  // Limpar formulário para Novo Orçamento
-  const handleNovoOrcamento = (silent?: boolean) => {
-    const novaData = new Date();
+  // Limpa os campos da OS em edição sem alterar codigoOrdem
+  const limparCamposOrdem = (novaData = new Date()) => {
     const novoStatus = Status[0].toUpperCase();
-    setCodigoOrdem(0);
     setOrdem(null);
+    setOrdemCtx(null);
     setBuscouOrdem(false);
     setTotalPago(0);
     setCarregandoTotalPago(false);
@@ -711,6 +712,12 @@ function OrcamentosContent() {
     setIsDirty(false);
     setServicosParaExcluir([]);
     setProdutosParaExcluir([]);
+  };
+
+  // Limpar formulário para Novo Orçamento
+  const handleNovoOrcamento = (silent?: boolean) => {
+    setCodigoOrdem(0);
+    limparCamposOrdem(new Date());
     if (!silent) {
       toastMixin.fire({
         title: "Novo Orçamento",
@@ -723,6 +730,43 @@ function OrcamentosContent() {
 
   // Salvar Ordem no Banco
   const salvaOrdem = async (): Promise<boolean> => {
+    if (salvandoRef.current || carregandoOrdem) {
+      return false;
+    }
+    if (codigoOrdem > 0 && ordem?.ORD_CODIGO !== codigoOrdem) {
+      toastMixin.fire(
+        "Atenção",
+        "A ordem selecionada não foi carregada completamente. Recarregue antes de salvar.",
+        "warning"
+      );
+      return false;
+    }
+    const servicoDeOutraOS = listaServicosInseridos.find(
+      (s) =>
+        s.OS_CODIGO > 0 &&
+        (codigoOrdem === 0 || (Number(s.OS_ORD || 0) > 0 && s.OS_ORD !== codigoOrdem))
+    );
+    if (servicoDeOutraOS) {
+      toastMixin.fire(
+        "Atenção",
+        "Foram detectados serviços pertencentes a outra OS na tela. Recarregue a ordem antes de salvar.",
+        "warning"
+      );
+      return false;
+    }
+    const produtoDeOutraOS = listaProdutosInseridos.find(
+      (p) =>
+        p.ORE_CODIGO > 0 &&
+        (codigoOrdem === 0 || (Number(p.ORE_ORD || 0) > 0 && p.ORE_ORD !== codigoOrdem))
+    );
+    if (produtoDeOutraOS) {
+      toastMixin.fire(
+        "Atenção",
+        "Foram detectados produtos pertencentes a outra OS na tela. Recarregue a ordem antes de salvar.",
+        "warning"
+      );
+      return false;
+    }
     if (!statusOrdem) {
       toastMixin.fire("Atenção", "Informe o estado/status da ordem", "warning");
       return false;
@@ -807,9 +851,15 @@ function OrcamentosContent() {
       return false;
     }
 
+    salvandoRef.current = true;
+    setSalvando(true);
+
     const eraNovaOrdem = codigoOrdem === 0;
     let codigo = codigoOrdem;
     let ordemInserida = false;
+    let ordSalva: OrdemModel | null = null;
+    const servicosParaSalvar = listaServicosInseridos.map((s) => ({ ...s }));
+    const produtosParaSalvar = listaProdutosInseridos.map((p) => ({ ...p }));
     const repository = new OrdemRepository();
 
     try {
@@ -844,8 +894,8 @@ function OrcamentosContent() {
         CLI_NUMERO: clienteSelecionado.NUMERO || "",
         CLI_BAIRRO: clienteSelecionado.BAIRRO || "",
         CLI_FONE: clienteSelecionado.FONE || "",
-        itensOrdEst: listaProdutosInseridos,
-        itensOrdSer: listaServicosInseridos,
+        itensOrdEst: produtosParaSalvar,
+        itensOrdSer: servicosParaSalvar,
         CID_NOME: cidade?.CID_NOME || "",
         CID_UF: cidade?.CID_UF || "",
         ORD_FORNECEDOR: parceiroSelecionado.CODIGO || 0,
@@ -859,6 +909,7 @@ function OrcamentosContent() {
         ORD_SOLICITANTE_ID: solicitanteId > 0 ? solicitanteId : undefined,
         ORD_SOLICITANTE_NOME: solicitanteNome || undefined,
       };
+      ordSalva = ord;
 
       const prodRepository = new ProdutoRepository();
       await repository.insereordem(ord);
@@ -876,9 +927,9 @@ function OrcamentosContent() {
         }
       }
 
-      // Salva Serviços
-      if (listaServicosInseridos.length > 0) {
-        for (const s of listaServicosInseridos) {
+      // Salva Serviços em cópia para não mutar estado React em caso de falha parcial
+      if (servicosParaSalvar.length > 0) {
+        for (const s of servicosParaSalvar) {
           if (!s.OS_CODIGO || s.OS_CODIGO <= 0) {
             s.OS_CODIGO = await IncrementaGenerator("GEN_OS");
           }
@@ -887,9 +938,9 @@ function OrcamentosContent() {
         }
       }
 
-      // Salva Produtos
-      if (listaProdutosInseridos.length > 0) {
-        for (const p of listaProdutosInseridos) {
+      // Salva Produtos em cópia para não mutar estado React em caso de falha parcial
+      if (produtosParaSalvar.length > 0) {
+        for (const p of produtosParaSalvar) {
           if (!p.ORE_CODIGO || p.ORE_CODIGO <= 0) {
             p.ORE_CODIGO = await IncrementaGenerator("GEN_ORE");
           }
@@ -897,6 +948,9 @@ function OrcamentosContent() {
           await repository.insereProdutos(codigo, p);
         }
       }
+
+      setListaServicosInseridos(servicosParaSalvar);
+      setListaProdutosInseridos(produtosParaSalvar);
 
       if (codigo !== codigoOrdem) {
         skipNextLoadRef.current = true;
@@ -926,8 +980,8 @@ function OrcamentosContent() {
         prevVal: dataPrevisaoConclusao,
         justVal: justificativaAtraso,
         solicId: solicitanteId,
-        servs: listaServicosInseridos,
-        prods: listaProdutosInseridos,
+        servs: servicosParaSalvar,
+        prods: produtosParaSalvar,
       });
       setIsDirty(false);
       setServicosParaExcluir([]);
@@ -941,19 +995,31 @@ function OrcamentosContent() {
       });
       return true;
     } catch (e) {
+      let mensagemErro = String(e);
       if (eraNovaOrdem && ordemInserida && codigo > 0) {
         try {
           await repository.removeOrdemOrfa(codigo);
         } catch (rollbackErr) {
           console.error("Falha ao remover OS órfã após erro ao salvar:", rollbackErr);
+          skipNextLoadRef.current = true;
+          setCodigoOrdem(codigo);
+          if (ordSalva) {
+            setOrdem(ordSalva);
+            setOrdemCtx(ordSalva);
+            setBuscouOrdem(true);
+          }
+          mensagemErro = `A OS #${codigo} foi criada parcialmente e não pôde ser revertida automaticamente. Recarregue a OS #${codigo} antes de tentar salvar novamente.\n\nDetalhe: ${String(e)}`;
         }
       }
       toastMixin.fire({
         title: "Erro ao Salvar",
-        text: String(e),
+        text: mensagemErro,
         icon: "error",
       });
       return false;
+    } finally {
+      salvandoRef.current = false;
+      setSalvando(false);
     }
   };
 
@@ -1110,8 +1176,14 @@ function OrcamentosContent() {
     }
   };
 
+  const ordemSincronizada = codigoOrdem === 0 || ordem?.ORD_CODIGO === codigoOrdem;
+  const canSave = totalItens > 0 && !carregandoOrdem && !salvando && ordemSincronizada;
+
   // Faturamento
   const handleFaturamento = async () => {
+    if (salvandoRef.current || carregandoOrdem || !ordemSincronizada) {
+      return;
+    }
     if (totalItens === 0) {
       toastMixin.fire("Atenção", "Insira ao menos um produto ou serviço para faturar!", "warning");
       return;
@@ -1129,7 +1201,8 @@ function OrcamentosContent() {
         codigoOrdem={codigoOrdem}
         statusOrdem={statusOrdem}
         isAtrasada={isOrdemAtrasada(statusOrdem, dataPrevisaoConclusao)}
-        canSave={totalItens > 0 && !carregandoOrdem}
+        canSave={canSave}
+        salvando={salvando}
         onOpenPesquisaOS={() => executeWithDirtyCheck(() => setShowModalPesquisaOS(true))}
         onNovoOrcamento={() => executeWithDirtyCheck(handleNovoOrcamento)}
         onSalvar={salvaOrdem}
@@ -1320,7 +1393,9 @@ function OrcamentosContent() {
             onImprimir={handleImprimir}
             onImprimirCompleto={handleImprimirCompleto}
             onSalvar={salvaOrdem}
-            canSave={totalItens > 0 && !carregandoOrdem}
+            canSave={canSave}
+            salvando={salvando}
+            bloquearAcoes={carregandoOrdem || salvando || !ordemSincronizada}
           />
         </div>
       </div>

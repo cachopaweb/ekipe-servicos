@@ -78,6 +78,11 @@ export default class OrdemRepository {
   }
 
   async insereServicos(codOrdem: number, servico: OrdSerModel): Promise<boolean> {
+    if (servico.OS_ORD && servico.OS_ORD > 0 && servico.OS_ORD !== codOrdem) {
+      throw new Error(
+        `Recusado: serviço #${servico.OS_CODIGO} pertence à OS #${servico.OS_ORD} e não pode ser gravado na OS #${codOrdem}.`
+      );
+    }
     const obj = {
       sql: `UPDATE OR INSERT INTO ORD_SER (OS_CODIGO, OS_ORD, OS_SER, OS_VALOR, OS_NOME, OS_TIPO, OS_VALORR, OS_UNIDADE_MED, OS_QUANTIDADE)
                  VALUES (${servico.OS_CODIGO}, ${codOrdem}, ${servico.OS_SER}, ${servico.OS_VALOR}, '${servico.OS_NOME.replace(
@@ -95,6 +100,11 @@ export default class OrdemRepository {
   }
 
   async insereProdutos(codOrdem: number, produto: OrdEstModel): Promise<boolean> {
+    if (produto.ORE_ORD && produto.ORE_ORD > 0 && produto.ORE_ORD !== codOrdem) {
+      throw new Error(
+        `Recusado: produto #${produto.ORE_CODIGO} pertence à OS #${produto.ORE_ORD} e não pode ser gravado na OS #${codOrdem}.`
+      );
+    }
     const obj = {
       sql: `UPDATE OR INSERT INTO ORD_EST (ORE_CODIGO, ORE_ORD, ORE_PRO, ORE_QUANTIDADE, ORE_VALOR, ORE_LUCRO, ORE_VALORR,
                  ORE_VALORL, ORE_VALORF, ORE_NOME, ORE_VALORC, ORE_VALORCM, ORE_ALIQICMS, ORE_EMBALAGEM)

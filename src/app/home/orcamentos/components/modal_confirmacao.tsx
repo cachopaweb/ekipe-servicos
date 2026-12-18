@@ -64,6 +64,7 @@ export default function ModalConfirmacao({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (isLoading) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -73,7 +74,7 @@ export default function ModalConfirmacao({
         onConfirm();
       }
     },
-    [onClose, onConfirm]
+    [isLoading, onClose, onConfirm]
   );
 
   useEffect(() => {

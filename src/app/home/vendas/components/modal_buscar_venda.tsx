@@ -6,6 +6,7 @@ import { PedidoModel } from "@/app/models/pedido_model";
 import ClientRepository from "@/app/repositories/cliente_repository";
 import { FolderOpen, Loader2, Search, Trash2, X } from "lucide-react";
 import ModalConfirmacao from "@/app/home/orcamentos/components/modal_confirmacao";
+import { toastMixin } from "@/app/functions/utils";
 
 // Estende a interface do modelo para incluir o nome do cliente na visualização
 interface PedidoVisualizacao extends PedidoModel {
@@ -26,6 +27,8 @@ export default function ModalBuscarVenda({ isOpen, onClose, onSelect }: ModalBus
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [pedidos, setPedidos] = useState<PedidoVisualizacao[]>([]);
   const [loading, setLoading] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
+  const excluindoRef = useRef(false);
 
   const [confirmacao, setConfirmacao] = useState<{
     isOpen: boolean;
@@ -185,10 +188,29 @@ export default function ModalBuscarVenda({ isOpen, onClose, onSelect }: ModalBus
       titulo: 'Apagar pedido?',
       mensagem: 'Este pedido será apagado permanentemente.',
       acaoConfirmar: async () => {
-        const repo = new PedidoRepository();
-        await repo.removePedidosEProdutos(pedido.PED_CODIGO);
-        await fetchPedidos();
-        fecharConfirmacao();
+        if (excluindoRef.current) return;
+        excluindoRef.current = true;
+        setExcluindo(true);
+        try {
+          const repo = new PedidoRepository();
+          await repo.removePedidosEProdutos(pedido.PED_CODIGO);
+          await fetchPedidos();
+          toastMixin.fire({
+            title: 'Pedido excluído',
+            text: `Pedido #${pedido.PED_CODIGO} removido com sucesso.`,
+            icon: 'success'
+          });
+        } catch (error) {
+          toastMixin.fire({
+            title: 'Erro ao excluir pedido',
+            text: String(error),
+            icon: 'error'
+          });
+        } finally {
+          excluindoRef.current = false;
+          setExcluindo(false);
+          fecharConfirmacao();
+        }
       }
     });
   }
@@ -358,6 +380,7 @@ export default function ModalBuscarVenda({ isOpen, onClose, onSelect }: ModalBus
         title={confirmacao.titulo}
         message={confirmacao.mensagem}
         type={confirmacao.tipo}
+        isLoading={excluindo}
       />
     </div>
   );

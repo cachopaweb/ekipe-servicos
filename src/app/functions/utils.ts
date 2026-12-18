@@ -95,6 +95,39 @@ async function IncrementaGenerator(generator: string): Promise<number>{
   }
 }
 
+async function proximoCodigoGenerator(
+  generator: string,
+  tabela: string,
+  colunaPk: string
+): Promise<number> {
+  try {
+    const response = await api.post('/dataset', {
+      sql: `EXECUTE BLOCK RETURNS (NOVO_ID INTEGER)
+            AS
+            DECLARE VARIABLE V_MAX INTEGER;
+            DECLARE VARIABLE V_GEN INTEGER;
+            BEGIN
+              SELECT COALESCE(MAX(${colunaPk}), 0) FROM ${tabela} INTO :V_MAX;
+              V_GEN = GEN_ID(${generator}, 1);
+              IF (V_GEN <= V_MAX) THEN
+              BEGIN
+                V_GEN = GEN_ID(${generator}, (V_MAX - V_GEN) + 1);
+              END
+              NOVO_ID = V_GEN;
+              SUSPEND;
+            END`,
+    });
+    const raw = Array.isArray(response.data) ? response.data[0] : response.data;
+    const novoId = Number(raw?.NOVO_ID);
+    if (!Number.isFinite(novoId) || novoId <= 0) {
+      throw new Error(`Retorno inválido para ${generator}: ${JSON.stringify(response.data)}`);
+    }
+    return novoId;
+  } catch (e) {
+    throw new Error(`Erro ao gerar código em ${generator} (${tabela}.${colunaPk}): ${String(e)}`);
+  }
+}
+
 
 
 function converteDoBancoParaString(timestamp:string){
@@ -370,5 +403,5 @@ function formatStatusOrdemLabel(status?: string | null): string {
   return normalized === "ENVIADO" ? "FALTA PEDIDO" : normalized;
 }
 
-export { parseDataCalendario, formatDataInput, normalizarDataPrevisao, isOrdemAtrasada, formatStatusOrdemLabel, horaFormatadaDB, dataHoraFormatadaDB, GeraCodigo, converterDataPontoParaTraco, Status, streamToBlob, mascaraMoedaEvent, mascaraMoeda, FormatDate, IncrementaGenerator, getFileName, toastMixin, formatCurrency, 
+export { parseDataCalendario, formatDataInput, normalizarDataPrevisao, isOrdemAtrasada, formatStatusOrdemLabel, horaFormatadaDB, dataHoraFormatadaDB, GeraCodigo, converterDataPontoParaTraco, Status, streamToBlob, mascaraMoedaEvent, mascaraMoeda, FormatDate, IncrementaGenerator, proximoCodigoGenerator, getFileName, toastMixin, formatCurrency, 
   converterDataFormato, DataHoje, converteDoBancoParaString, maskRealToNumber, formatDateDB, dataFormatadaValueInput, dataFormatadaHojeDotValueInput, formatNumber, parseFloatFromString, escapeSql, escapeSqlWrite };

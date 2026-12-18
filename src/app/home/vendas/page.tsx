@@ -23,7 +23,7 @@ import mapItemVendaParaItemPedido, { PedEstModel } from "@/app/models/ped_est_mo
 import { useAppData } from "@/app/contexts/app_context";
 import Modal from "@/components/component/modal";
 import OperacaoVenda from "@/app/faturamentos/implementations/operacao_venda";
-import { IncrementaGenerator, horaFormatadaDB, FormatDate, toastMixin, mascaraMoedaEvent, maskRealToNumber } from "@/app/functions/utils";
+import { proximoCodigoGenerator, horaFormatadaDB, FormatDate, toastMixin, mascaraMoedaEvent, maskRealToNumber } from "@/app/functions/utils";
 import { PedidoModel } from "@/app/models/pedido_model";
 import PedidoRepository from "@/app/repositories/pedido_repository";
 import ModalBuscarVenda from "./components/modal_buscar_venda";
@@ -109,11 +109,14 @@ export default function Vendas() {
     const [venda, setVenda] = useState<VendaCompleta | null>(null);
     const [vendaRecemFinalizada, setVendaRecemFinalizada] = useState<VendaCompleta | null>(null);
     const [totalFinal, setTotalFinal] = useState(0);
+    const [pedidoOrigemCodigo, setPedidoOrigemCodigo] = useState<number | null>(null);
+    const [salvandoPedido, setSalvandoPedido] = useState(false);
 
     // Refs
     const codProdutoInputRef = useRef<HTMLInputElement>(null);
     const qtdProdutoInputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const salvandoPedidoRef = useRef(false);
 
     // Cálculo do Subtotal
     const subTotal = items.reduce((acc, item) => acc + item.VE_VALOR, 0);
@@ -165,23 +168,33 @@ export default function Vendas() {
         }
     };
 
-    const handleRemovePedidoPosVenda = async (codVenda: number) => {
+    const handleRemovePedidoPosVenda = async (codPedido: number) => {
         const pedidoRepository = new PedidoRepository();
         try {
-            await pedidoRepository.removePedidosEProdutos(codVenda);
+            await pedidoRepository.removePedidosEProdutos(codPedido);
         } catch (error) {
             console.error(error);
+            toastMixin.fire({
+                title: 'Atenção',
+                text: `Venda faturada, mas não foi possível remover o pedido #${codPedido}. Remova-o manualmente em Buscar.`,
+                icon: 'warning'
+            });
         }
     };
 
     // --- EFEITO: LIMPEZA PÓS-FATURAMENTO ---
     useEffect(() => {
         if (foiFaturado) {
+            if (pedidoOrigemCodigo && pedidoOrigemCodigo > 0) {
+                handleRemovePedidoPosVenda(pedidoOrigemCodigo);
+            }
             if (venda) {
-                handleRemovePedidoPosVenda(venda.VEN_CODIGO);
                 const desconto = descontoReais.replace(',', '.') || '0';
                 setDescontoFloat(parseFloat(desconto));
-                setVendaRecemFinalizada(venda);
+                setVendaRecemFinalizada({ ...venda, itensVenEst: [...items] });
+                if (venda.VEN_CODIGO > 0) {
+                    setCodUltimaVenda(prev => Math.max(prev, venda.VEN_CODIGO));
+                }
             }
 
             setCodProduto("");
@@ -190,14 +203,14 @@ export default function Vendas() {
             setDescontoPorcentagem('');
 
             setVenda(null);
+            setPedidoOrigemCodigo(null);
             setTotalFinal(0);
 
             setShowModalFinalizar(false);
             setFoiFaturado(false);
-            setCodUltimaVenda(prev => prev + 1);
             restoreFocus();
         }
-    }, [foiFaturado, venda]);
+    }, [foiFaturado, venda, pedidoOrigemCodigo, items, descontoReais]);
 
     // --- MANIPULAÇÃO DO GRID ---
     const handleRemoveItem = (indexToRemove: number) => {
@@ -332,7 +345,7 @@ export default function Vendas() {
             });
         } else {
             const novaVenda: VendaCompleta = {
-                VEN_CODIGO: codUltimaVenda + 1,
+                VEN_CODIGO: 0,
                 VEN_DATA: new Date().toISOString(),
                 VEN_HORA: horaFormatadaDB(),
                 VEN_VALOR: totalFinal,
@@ -341,7 +354,7 @@ export default function Vendas() {
                 VEN_NF: 0,
                 VEN_DIFERENCA: parseFloat(descontoReais.replace(',', '.')) || 0,
                 VEN_DATAC: new Date().toISOString(),
-                VEN_FAT: 1,
+                VEN_FAT: 0,
                 VEN_DAV: 0,
                 VEN_DEVOLUCAO_P: 'N',
                 VEN_FUN: Number(usuarioLogado?.USU_FUN) || 1,
@@ -355,19 +368,29 @@ export default function Vendas() {
         }
     };
 
-    const handleSalvarPedido = async () => {
+    const handleSalvarPedido = async (): Promise<number | null> => {
         if (items.length === 0) {
             toastMixin.fire({
                 title: 'Atenção',
                 text: "Adicione produtos antes de salvar a venda.",
                 icon: 'warning'
             });
-        } else {
-            const pedCod = await IncrementaGenerator('GEN_PED');
+            return null;
+        }
+        if (salvandoPedidoRef.current) return null;
+        salvandoPedidoRef.current = true;
+        setSalvandoPedido(true);
 
-            const itemsPedido: PedEstModel[] = await Promise.all(
-                items.map(async (item) => await mapItemVendaParaItemPedido(item, pedCod))
-            );
+        const pedidoRepository = new PedidoRepository();
+        let pedCod = 0;
+        let cabecalhoSalvo = false;
+        try {
+            pedCod = await proximoCodigoGenerator('GEN_PED', 'PEDIDOS', 'PED_CODIGO');
+
+            const itemsPedido: PedEstModel[] = [];
+            for (const item of items) {
+                itemsPedido.push(await mapItemVendaParaItemPedido(item, pedCod));
+            }
             const novoPedido: PedidoModel = {
                 PED_CODIGO: pedCod,
                 PED_CLI: cliente?.CODIGO || 1,
@@ -378,16 +401,25 @@ export default function Vendas() {
                 itensPedEst: itemsPedido
             };
 
-            const pedidoRepository = new PedidoRepository();
-            try {
-                await pedidoRepository.inserePedido(novoPedido);
-                for (const pedido of itemsPedido) {
-                    await pedidoRepository.insereProdutos(pedido);
-                }
+            await pedidoRepository.inserePedido(novoPedido);
+            cabecalhoSalvo = true;
+            for (const itemPed of itemsPedido) {
+                await pedidoRepository.insereProdutos(itemPed);
             }
-            catch (e) {
-                console.log(e);
+            return pedCod;
+        } catch (e) {
+            if (cabecalhoSalvo && pedCod > 0) {
+                await pedidoRepository.removePedidosEProdutos(pedCod).catch(() => {});
             }
+            toastMixin.fire({
+                title: 'Erro ao salvar pedido',
+                text: String(e),
+                icon: 'error'
+            });
+            return null;
+        } finally {
+            salvandoPedidoRef.current = false;
+            setSalvandoPedido(false);
         }
     };
 
@@ -412,16 +444,24 @@ export default function Vendas() {
             tipo: 'warning',
             titulo: 'Salvar Venda como Orçamento?',
             mensagem: 'Todos os itens da venda atual serão salvos em formato de pedido/ordem para faturamento posterior.',
-            acaoConfirmar: () => {
-                handleSalvarPedido();
-                setItems([]);
-                setCodProduto("");
-                setQtdProduto('1');
-                setValorPago('');
-                setDescontoPorcentagem('');
-                setDescontoReais('');
-                setCliente(null);
-                setTotalFinal(0);
+            acaoConfirmar: async () => {
+                const pedCodSalvo = await handleSalvarPedido();
+                if (pedCodSalvo) {
+                    setItems([]);
+                    setCodProduto("");
+                    setQtdProduto('1');
+                    setValorPago('');
+                    setDescontoPorcentagem('');
+                    setDescontoReais('');
+                    setCliente(null);
+                    setPedidoOrigemCodigo(null);
+                    setTotalFinal(0);
+                    toastMixin.fire({
+                        title: 'Pedido salvo',
+                        text: `Pedido #${pedCodSalvo} salvo com sucesso!`,
+                        icon: 'success'
+                    });
+                }
                 fecharConfirmacao();
             }
         });
@@ -436,14 +476,16 @@ export default function Vendas() {
             const itemsPedido = await pedidoRepository.getItensPedido(pedido.PED_CODIGO);
 
             const novosItens: ItemVendaEstendido[] = await Promise.all(itemsPedido.map(async (item) => {
-                const itemVendaBase = mapItemPedidoParaItemVenda(item, pedido.PED_CODIGO);
+                const itemVendaBase = mapItemPedidoParaItemVenda(item, 0);
 
                 const produtoDados = await buscarProdutoPorCodigo(itemVendaBase.VE_PRO.toString());
 
-                const precoVarejo = produtoDados ? produtoDados.precoVenda : (itemVendaBase.VE_VALOR / itemVendaBase.VE_QUANTIDADE);
+                const valorUnitarioNoPedido = itemVendaBase.VE_QUANTIDADE > 0
+                    ? itemVendaBase.VE_VALOR / itemVendaBase.VE_QUANTIDADE
+                    : 0;
+                const precoVarejo = produtoDados ? produtoDados.precoVenda : valorUnitarioNoPedido;
                 const precoAtacado = produtoDados ? (produtoDados.precoAtacado || produtoDados.precoVenda) : precoVarejo;
 
-                const valorUnitarioNoPedido = itemVendaBase.VE_VALOR / itemVendaBase.VE_QUANTIDADE;
                 const isAtacado = Math.abs(valorUnitarioNoPedido - precoAtacado) < 0.01;
 
                 return {
@@ -456,27 +498,10 @@ export default function Vendas() {
 
             setItems(novosItens);
             setCliente(clienteEncontrado);
-
-            const vendaPedido: VendaCompleta = {
-                VEN_CLI: pedido.PED_CLI,
-                VEN_CODIGO: pedido.PED_CODIGO,
-                VEN_DATA: pedido.PED_DATA,
-                VEN_HORA: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                VEN_FUN: Number(usuarioLogado?.USU_FUN) || 1,
-                VEN_NF: 0,
-                VEN_DIFERENCA: 0,
-                VEN_DATAC: new Date().toISOString(),
-                VEN_FAT: 1,
-                VEN_DAV: 0,
-                VEN_VENDEDOR: Number(usuarioLogado?.USU_FUN) || 1,
-                VEN_DEVOLUCAO_P: 'N',
-                VEN_VALOR: pedido.PED_VALOR,
-                CLI_NOME: clienteEncontrado.NOME,
-                FUN_NOME: funcionario?.FUN_NOME,
-                itensVenEst: novosItens
-            };
-
-            setVenda(vendaPedido);
+            setPedidoOrigemCodigo(pedido.PED_CODIGO);
+            setDescontoReais('');
+            setDescontoPorcentagem('');
+            setVenda(null);
 
             setShowModalBuscarVenda(false);
             setCodProduto("");
@@ -527,6 +552,8 @@ export default function Vendas() {
                             setDescontoPorcentagem('');
                             setDescontoReais('');
                             setCliente(null);
+                            setPedidoOrigemCodigo(null);
+                            setTotalFinal(0);
                             fecharConfirmacao();
                         }
                     });
@@ -598,10 +625,10 @@ export default function Vendas() {
                 const precoAtacado = produtoEncontrado.precoAtacado || produtoEncontrado.precoVenda;
 
                 const newItem: ItemVendaEstendido = {
-                    VE_CODIGO: await IncrementaGenerator('GEN_VE'),
+                    VE_CODIGO: 0,
                     VE_VALOR: precoVarejo * qtdDesejada,
                     VE_QUANTIDADE: qtdDesejada,
-                    VE_VEN: codUltimaVenda + 1,
+                    VE_VEN: 0,
                     VE_PRO: produtoEncontrado.codigo,
                     VE_NOME: produtoEncontrado.nome,
                     precoVarejo: precoVarejo,
@@ -649,6 +676,11 @@ export default function Vendas() {
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-brand-soft text-brand border border-brand-border tabular-nums">
                                 Venda #{codUltimaVenda + 1}
                             </span>
+                            {pedidoOrigemCodigo && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                                    Pedido #{pedidoOrigemCodigo}
+                                </span>
+                            )}
                         </div>
                         <p className="text-xs text-ek-muted pl-3.5">
                             Terminal comercial de vendas e emissão rápida
@@ -1186,6 +1218,7 @@ export default function Vendas() {
                 title={confirmacao.titulo}
                 message={confirmacao.mensagem}
                 type={confirmacao.tipo}
+                isLoading={salvandoPedido}
             />
 
             <ModalBuscarVenda

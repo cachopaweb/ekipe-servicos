@@ -5,7 +5,7 @@ import { VendaModel } from "@/app/models/venda_model";
 import VendaRepository from "@/app/repositories/venda_repository";
 import CaixaModel from "@/app/models/caixa_model";
 import CaixaRepository from "@/app/repositories/caixa_repository";
-import { IncrementaGenerator, FormatDate, horaFormatadaDB, dataHoraFormatadaDB } from "@/app/functions/utils";
+import { IncrementaGenerator, proximoCodigoGenerator, FormatDate, horaFormatadaDB, dataHoraFormatadaDB } from "@/app/functions/utils";
 import ClientRepository from "@/app/repositories/cliente_repository";
 import { ClienteModel } from "@/app/models/cliente_model";
 import DAVRepository from "@/app/repositories/dav_repository";
@@ -22,6 +22,7 @@ import RecPgmRepository from "@/app/repositories/rec_pgm_repository";
 export default class OperacaoVenda implements OperacoesStrategy {
   codFatura = 0;
   codPedFat = 0;
+  codVenda = 0;
   caixaModel: CaixaModel | undefined;
   private caixaPromise: Promise<CaixaModel | undefined> | null = null;
   clienteModel: ClienteModel | undefined;
@@ -63,15 +64,24 @@ export default class OperacaoVenda implements OperacoesStrategy {
   }
 
   constructor() {
-    this.getCodigoFatura();
     this.caixaPromise = this.getCodigoCaixa();
   }
 
   async insereOperacao(model: Object): Promise<boolean> {
     try {
+      await this.ensureCaixa();
+      if (this.codVenda > 0) {
+        throw new Error('Esta venda já foi faturada.');
+      }
+      if (this.codFatura <= 0) {
+        await this.getCodigoFatura();
+      }
       let result = false;
       const venda = model as VendaModel;
       const vendaRepository = new VendaRepository();
+      const novoCodVenda = await proximoCodigoGenerator('GEN_VEN', 'VENDAS', 'VEN_CODIGO');
+      this.codVenda = novoCodVenda;
+      venda.VEN_CODIGO = novoCodVenda;
       venda.VEN_FAT = this.codFatura;
 
       const clienteRepository = new ClientRepository();
@@ -82,10 +92,10 @@ export default class OperacaoVenda implements OperacoesStrategy {
       if (venda.itensVenEst.length > 0) {
         const repositoryDAV = new DAVRepository();
         this.codDAV = await IncrementaGenerator('GEN_DAV');
-        repositoryDAV.insereDAV({
+        await repositoryDAV.insereDAV({
           DAV_CODIGO: this.codDAV,
           DAV_CLI: venda.VEN_CLI,
-          DAV_CLIENTE: this.clienteModel.NOME,
+          DAV_CLIENTE: this.clienteModel?.NOME ?? 'CONSUMIDOR',
           DAV_CPF_CNPJ: this.clienteModel?.CPF_CNPJ ?? '',
           DAV_DATA: FormatDate(new Date()),
           DAV_ESTADO: 2,
@@ -108,6 +118,9 @@ export default class OperacaoVenda implements OperacoesStrategy {
 
   async insereItens(model: Object): Promise<boolean> {
     try {
+      if (this.codVenda <= 0) {
+        throw new Error('Código da venda não inicializado.');
+      }
       let result = false;
       const listaVenEst = model as VenEstModel[];
       let i = 0;
@@ -116,31 +129,34 @@ export default class OperacaoVenda implements OperacoesStrategy {
         if (Object.prototype.hasOwnProperty.call(listaVenEst, ve)) {
           const venEst = listaVenEst[ve];
           const vendaRepository = new VendaRepository();
+          venEst.VE_CODIGO = await proximoCodigoGenerator('GEN_VE', 'VEN_EST', 'VE_CODIGO');
+          venEst.VE_VEN = this.codVenda;
 
           result = await vendaRepository.insereProdutos(venEst);
           //insere historico
           const produtoRepository = new ProdutoRepository();
           const produto = await produtoRepository.getProdutoPorCodigo(venEst.VE_PRO);
           const hisProRepository = new HisProRepository();
-          hisProRepository.insereHisPro({
+          const qtd = Number(venEst.VE_QUANTIDADE) || 0;
+          await hisProRepository.insereHisPro({
             HP_CODIGO: await IncrementaGenerator('GEN_HP'),
             HP_DATA: FormatDate(new Date()),
             HP_DOC: venEst.VE_VEN.toString(),
-            HP_ORIGEM: `OS - ${this.clienteModel?.NOME}`,
+            HP_ORIGEM: `OS - ${this.clienteModel?.NOME ?? 'CONSUMIDOR'}`,
             HP_PRO: venEst.VE_PRO,
-            HP_QUANTIDADE: venEst.VE_QUANTIDADE,
-            HP_QUANTIDADEA: produto.PRO_QUANTIDADE!,
+            HP_QUANTIDADE: qtd,
+            HP_QUANTIDADEA: Number(produto?.PRO_QUANTIDADE ?? 0),
             HP_TIPO: 'S',
             HP_TIPO2: 7,
-            HP_VALORC: produto.PRO_VALORC! * venEst.VE_QUANTIDADE,
-            HP_VALORCM: produto.PRO_VALORCM! * venEst.VE_QUANTIDADE,
-            HP_VALORM: produto.PRO_VALORF! * venEst.VE_QUANTIDADE,
-            HP_VALOROP: produto.PRO_VALORL! * venEst.VE_QUANTIDADE,
-            HP_VALORV: produto.PRO_VALORV!,
+            HP_VALORC: Number(produto?.PRO_VALORC ?? 0) * qtd,
+            HP_VALORCM: Number(produto?.PRO_VALORCM ?? 0) * qtd,
+            HP_VALORM: Number(produto?.PRO_VALORF ?? 0) * qtd,
+            HP_VALOROP: Number(produto?.PRO_VALORL ?? 0) * qtd,
+            HP_VALORV: Number(produto?.PRO_VALORV ?? 0),
           });
           //insere DAVPro
           const repositoryDAV = new DAVRepository();
-          repositoryDAV.insereDAVPro({
+          await repositoryDAV.insereDAVPro({
             DP_CODIGO: await IncrementaGenerator('GEN_DP'),
             DP_DATA: FormatDate(new Date()),
             DP_ACRESCIMO: 0,
@@ -154,12 +170,12 @@ export default class OperacaoVenda implements OperacoesStrategy {
             DP_NITEM: i++,
             DP_NOME: venEst.VE_NOME,
             DP_PRO: venEst.VE_PRO,
-            DP_QUANTIDADE: venEst.VE_QUANTIDADE,
+            DP_QUANTIDADE: qtd,
             DP_SIT_TRIB: '',
             DP_VALOR: venEst.VE_VALOR,
-            DP_VALORF: venEst.VE_VALORF! ?? 0,
-            DP_VALORL: venEst.VE_VALORL! ?? 0,
-            DP_VALORR: venEst.VE_VALORR! ?? 0,
+            DP_VALORF: venEst.VE_VALORF ?? 0,
+            DP_VALORL: venEst.VE_VALORL ?? 0,
+            DP_VALORR: venEst.VE_VALORR ?? 0,
           });
         }
       }
@@ -175,21 +191,24 @@ export default class OperacaoVenda implements OperacoesStrategy {
 
   async inserePedFat(model: PedFatModel): Promise<boolean> {
     try {
-      this.codPedFat = await IncrementaGenerator('GEN_PF');
+      if (this.codPedFat <= 0) {
+        this.codPedFat = await IncrementaGenerator('GEN_PF');
+      }
       const repository = new PedFatRepository();
       model.PF_CODIGO = this.codPedFat;
       model.PF_FAT = this.codFatura;
-      const result = repository.inserePedFat(model);
+      model.PF_COD_PED = this.codVenda;
+      const result = await repository.inserePedFat(model);
       //ultima venda cli
       const clienteRepository = new ClientRepository();
-      clienteRepository.setUltimaVendaCliente(FormatDate(new Date()), model.PF_COD_CLI);
+      await clienteRepository.setUltimaVendaCliente(FormatDate(new Date()), model.PF_COD_CLI);
       //faturamento
       const faturamentosRepository = new FaturamentosRepository();
-      faturamentosRepository.insereFaturamentos({
+      await faturamentosRepository.insereFaturamentos({
         FAT_CODIGO: this.codFatura,
         FAT_CLI: model.PF_COD_CLI,
         FAT_DATA: FormatDate(new Date()),
-        FAT_DESCRICAO: model.PF_COD_PED,
+        FAT_DESCRICAO: this.codVenda,
         FAT_JUROS: 0,
         FAT_PARCELAS: model.PF_PARCELAS,
         FAT_TIPO: 3,
@@ -215,7 +234,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
           //insere recebimento
           const codRecebimento = await IncrementaGenerator('GEN_REC');
           const recebimentosRepository = new RecebimentosRepository()
-          recebimentosRepository.insererecebimentos({
+          await recebimentosRepository.insererecebimentos({
             REC_CODIGO: codRecebimento,
             REC_CAI: caixa.CAI_CODIGO,
             REC_CON: 0,
@@ -230,7 +249,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
             REC_SITUACAO: 0,
             REC_TIPO: pp.DescricaoTipoPgm!,
             REC_VALOR: pp.PP_VALOR,
-            REC_VENCIMENTO: FormatDate(new Date()),
+            REC_VENCIMENTO: FormatDate(pp.PP_VENCIMENTO || new Date()),
           });
           //se for a vista insere movimentacao
           if (pp.PP_TP === 0 || pp.PP_ESTADO === 3) {
@@ -244,7 +263,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
               MOV_DEBITO: 0,
               MOV_DATA: FormatDate(new Date()),
               MOV_DATAHORA: dataHoraFormatadaDB(),
-              MOV_DESCRICAO: `VD - ${this.codFatura} - ${this.clienteModel?.NOME}`,
+              MOV_DESCRICAO: `VD - ${this.codFatura} - ${this.clienteModel?.NOME ?? 'CONSUMIDOR'}`,
               MOV_ESTADO: 'A',
               MOV_NOME: 'VENDA',
               MOV_ORDENA: codMov,

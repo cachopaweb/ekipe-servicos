@@ -1,4 +1,4 @@
-import { converterDataPontoParaTraco, escapeSql, FormatDate, horaFormatadaDB } from "../functions/utils";
+import { converterDataPontoParaTraco, escapeSql, escapeSqlWrite, FormatDate, horaFormatadaDB } from "../functions/utils";
 import { VenEstModel } from "../models/ven_est_model";
 import { VendaModel } from "../models/venda_model";
 import api from "../services/api";
@@ -14,13 +14,12 @@ export default class VendaRepository {
 
     const sql = {
       'sql':
-        `UPDATE OR INSERT INTO VENDAS (VEN_CODIGO, VEN_DATA, VEN_VALOR, VEN_HORA, VEN_FUN, VEN_NF, VEN_DIFERENCA, VEN_DATAC,
+        `INSERT INTO VENDAS (VEN_CODIGO, VEN_DATA, VEN_VALOR, VEN_HORA, VEN_FUN, VEN_NF, VEN_DIFERENCA, VEN_DATAC,
                  VEN_FAT, VEN_DAV, VEN_CLI, VEN_DEVOLUCAO_P, VEN_VENDEDOR)
-                 VALUES (${venda.VEN_CODIGO}, '${dataFormatada}', ${venda.VEN_VALOR}, '${horaFormatadaDB(venda.VEN_HORA)}',
-                 ${venda.VEN_FUN}, ${venda.VEN_NF}, ${venda.VEN_DIFERENCA}, '1900-01-01', ${venda.VEN_FAT ?? 0}, 
-                 ${venda.VEN_DAV}, ${venda.VEN_CLI},
-                 '${venda.VEN_DEVOLUCAO_P.replace(/'/g, "''")}', ${venda.VEN_VENDEDOR})
-                 MATCHING (VEN_CODIGO)`
+                 VALUES (${venda.VEN_CODIGO}, '${dataFormatada}', ${Number(venda.VEN_VALOR) || 0}, '${horaFormatadaDB(venda.VEN_HORA)}',
+                 ${venda.VEN_FUN}, ${Number(venda.VEN_NF) || 0}, ${Number(venda.VEN_DIFERENCA) || 0}, '1900-01-01', ${Number(venda.VEN_FAT) || 0}, 
+                 ${Number(venda.VEN_DAV) || 0}, ${venda.VEN_CLI},
+                 '${escapeSqlWrite(venda.VEN_DEVOLUCAO_P || 'N')}', ${venda.VEN_VENDEDOR})`
     }
     try {
       const response = await api.post('/dataset', sql)
@@ -33,10 +32,9 @@ export default class VendaRepository {
   async insereProdutos(produto: VenEstModel): Promise<boolean> {
     const obj = {
       'sql':
-        `UPDATE OR INSERT INTO VEN_EST (VE_CODIGO, VE_VALOR, VE_QUANTIDADE, VE_VEN, VE_PRO, VE_NOME)
-                   VALUES (${produto.VE_CODIGO}, ${produto.VE_VALOR}, ${produto.VE_QUANTIDADE}, ${produto.VE_VEN}, 
-                   ${produto.VE_PRO}, '${produto.VE_NOME}')                   
-                   MATCHING (VE_CODIGO)`
+        `INSERT INTO VEN_EST (VE_CODIGO, VE_VALOR, VE_QUANTIDADE, VE_VEN, VE_PRO, VE_NOME)
+                   VALUES (${produto.VE_CODIGO}, ${Number(produto.VE_VALOR) || 0}, ${Number(produto.VE_QUANTIDADE) || 0}, ${produto.VE_VEN}, 
+                   ${produto.VE_PRO}, '${escapeSqlWrite(produto.VE_NOME || '')}')`
     }
     try {
       const response = await api.post('/dataset', obj)

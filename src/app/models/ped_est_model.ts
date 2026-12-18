@@ -1,4 +1,4 @@
-import { IncrementaGenerator } from "../functions/utils";
+import { proximoCodigoGenerator } from "../functions/utils";
 import { VenEstModel } from "./ven_est_model";
 
 export interface PedEstModel {
@@ -26,7 +26,7 @@ export interface PedEstModel {
 
 const mapItemVendaParaItemPedido = async (item: VenEstModel, pedCod: number) => {
   const itemPed: PedEstModel = {
-    PE_CODIGO: await IncrementaGenerator('GEN_PE'),
+    PE_CODIGO: await proximoCodigoGenerator('GEN_PE', 'PED_EST', 'PE_CODIGO'),
     PE_VALOR: item.VE_VALOR,
     PE_QUANTIDADE: item.VE_QUANTIDADE,
     PE_PED: pedCod,

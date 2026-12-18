@@ -25,12 +25,12 @@ export interface VenEstModel {
   VE_ESTADO?: string
 }
 
-const mapItemPedidoParaItemVenda = (item: PedEstModel, pedCod: number) => {
+const mapItemPedidoParaItemVenda = (item: PedEstModel, venCod: number = 0) => {
   const itemVen: VenEstModel = {
-    VE_CODIGO: item.PE_CODIGO,
+    VE_CODIGO: 0,
     VE_VALOR: item.PE_VALOR,
     VE_QUANTIDADE: item.PE_QUANTIDADE,
-    VE_VEN: pedCod,
+    VE_VEN: venCod,
     VE_PRO: item.PE_PRO,
     VE_LUCRO: item.PE_LUCRO,
     VE_VALORR: item.PE_VALORR,

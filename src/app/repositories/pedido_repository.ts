@@ -1,4 +1,4 @@
-import { escapeSql, FormatDate } from "../functions/utils";
+import { escapeSql, escapeSqlWrite, FormatDate } from "../functions/utils";
 import { PedEstModel } from "../models/ped_est_model";
 import { PedidoModel } from "../models/pedido_model";
 import api from "../services/api";
@@ -8,11 +8,10 @@ export default class PedidoRepository {
     const dataFormatada = FormatDate(pedido.PED_DATA || new Date());
     const sql = {
       'sql':
-        `UPDATE OR INSERT INTO PEDIDOS (PED_CODIGO, PED_DATA, PED_VALOR, PED_FUN,
+        `INSERT INTO PEDIDOS (PED_CODIGO, PED_DATA, PED_VALOR, PED_FUN,
                  PED_CLI, PED_TIPO)
-                 VALUES (${pedido.PED_CODIGO}, '${dataFormatada}', ${pedido.PED_VALOR},
-                 ${pedido.PED_FUN}, ${pedido.PED_CLI}, '${pedido.PED_TIPO}')
-                 MATCHING (PED_CODIGO)`
+                 VALUES (${pedido.PED_CODIGO}, '${dataFormatada}', ${Number(pedido.PED_VALOR) || 0},
+                 ${pedido.PED_FUN}, ${pedido.PED_CLI}, '${escapeSqlWrite(pedido.PED_TIPO || 'Confirmar')}')`
     }
     try {
       const response = await api.post('/dataset', sql);
@@ -25,12 +24,11 @@ export default class PedidoRepository {
   async insereProdutos(produto: PedEstModel): Promise<boolean> {
     const obj = {
       'sql':
-        `UPDATE OR INSERT INTO PED_EST (PE_CODIGO, PE_QUANTIDADE, PE_PRO, PE_VALOR, 
+        `INSERT INTO PED_EST (PE_CODIGO, PE_QUANTIDADE, PE_PRO, PE_VALOR, 
           PE_NOME, PE_PED, PE_VALORM)
-                   VALUES (${produto.PE_CODIGO}, ${produto.PE_QUANTIDADE}, ${produto.PE_PRO},
-                   ${produto.PE_VALOR}, '${produto.PE_NOME}',
-                   ${produto.PE_PED}, ${produto.PE_VALORM})                   
-                   MATCHING (PE_CODIGO)`
+                   VALUES (${produto.PE_CODIGO}, ${Number(produto.PE_QUANTIDADE) || 0}, ${produto.PE_PRO},
+                   ${Number(produto.PE_VALOR) || 0}, '${escapeSqlWrite(produto.PE_NOME || '')}',
+                   ${produto.PE_PED}, ${produto.PE_VALORM ?? 0})`
     }
     try {
       const response = await api.post('/dataset', obj);
@@ -119,21 +117,18 @@ export default class PedidoRepository {
 
   async removePedidosEProdutos(codigoPedido: number) {
     try {
-      const SQL_PED_EST = `
-              DELETE FROM PED_EST
-              WHERE PE_PED = ${codigoPedido}
-            `;
+      const sql = `
+        EXECUTE BLOCK AS
+        BEGIN
+          DELETE FROM PED_EST WHERE PE_PED = ${codigoPedido};
+          DELETE FROM PEDIDOS WHERE PED_CODIGO = ${codigoPedido};
+        END
+      `;
 
-      const SQL_PED = `
-              DELETE FROM PEDIDOS
-              WHERE PED_CODIGO = ${codigoPedido}
-            `;
-
-      await api.post('/dataset', { 'sql': SQL_PED_EST });
-      await api.post('/dataset', { 'sql': SQL_PED });
+      await api.post('/dataset', { 'sql': sql });
       return 204;
     } catch (error) {
-      console.error("Erro ao remover pedido e seus itens: ", error);
+      throw new Error('Erro ao remover pedido e seus itens: ' + String(error));
     }
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Edit2, FileText, Building2, Check, Loader2, Store, Calendar, Coins } from "lucide-react";
 import { converterDataFormato, formatDataInput, toastMixin } from "@/app/functions/utils";
 import CliForModel from "@/app/models/cli_for_model";
@@ -28,6 +28,8 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
   const [empreitadaSelecionada, setEmpreitadaSelecionada] = useState<EmpreitadasModel | undefined>(undefined);
   const [showModalEmpreitada, setShowModalEmpreitada] = useState(false);
   const [isDeletando, setIsDeletando] = useState(false);
+  const selectRequestIdRef = useRef(0);
+  const deletandoRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState<{
     isOpen: boolean;
     codigo: number;
@@ -108,6 +110,7 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
 
   const selecionaEmpreitada = async (emp: EmpreitadasModel) => {
     if (!emp) return;
+    const reqId = ++selectRequestIdRef.current;
     try {
       const repository = new EmpreitadasRepository();
       const repositoryfornecedor = new CliForRepository();
@@ -131,9 +134,11 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
         detalhe.ITENS = servicos ?? [];
       }
 
+      if (reqId !== selectRequestIdRef.current) return;
       setEmpreitadaSelecionada(detalhe);
       setShowModalEmpreitada(true);
     } catch (err: any) {
+      if (reqId !== selectRequestIdRef.current) return;
       toastMixin.fire({
         title: "Erro",
         text: err.message || "Não foi possível carregar a empreitada.",
@@ -143,7 +148,9 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
   };
 
   const handleConfirmDelete = async () => {
+    if (deletandoRef.current) return;
     if (confirmDelete.codigo > 0) {
+      deletandoRef.current = true;
       try {
         setIsDeletando(true);
         const repository = new EmpreitadasRepository();
@@ -162,6 +169,7 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
           icon: "error",
         });
       } finally {
+        deletandoRef.current = false;
         setIsDeletando(false);
       }
     }
@@ -379,12 +387,16 @@ export default function Empreitadas({ ordemServico, onUpdateTotalPago }: Empreit
       {/* Modal de Confirmação de Exclusão Persistida (A10) */}
       <ModalConfirmacao
         isOpen={confirmDelete.isOpen}
-        onClose={() => setConfirmDelete({ isOpen: false, codigo: 0 })}
+        onClose={() => {
+          if (isDeletando) return;
+          setConfirmDelete({ isOpen: false, codigo: 0 });
+        }}
         onConfirm={handleConfirmDelete}
         title="Excluir Empreitada"
         message={`Tem certeza de que deseja excluir a empreitada #${confirmDelete.codigo} do prestador ${confirmDelete.nome || ""}? Esta ação removerá a empreitada e todos os seus serviços vinculados permanentemente.`}
         type="danger"
         confirmText="Sim, Excluir"
+        isLoading={isDeletando}
       />
     </div>
   );

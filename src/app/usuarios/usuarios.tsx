@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppData } from "@/app/contexts/app_context";
 import UsuarioRepository, { isUsuarioAdmin } from "../repositories/usuario_repository";
 import { PerfilUsuarioTipo, UsuarioModel } from "../models/usuario_model";
@@ -22,6 +22,8 @@ export default function Usuarios() {
     const [usuarios, setUsuarios] = useState<UsuarioModel[]>([]);
     const [loading, setLoading] = useState(true);
     const [updatingPerfilId, setUpdatingPerfilId] = useState<number | null>(null);
+    const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
+    const updatingStatusRef = useRef(false);
     const [modalConfirmacao, setModalConfirmacao] = useState<ModalState>({
         isOpen: false,
         title: "",
@@ -49,6 +51,9 @@ export default function Usuarios() {
     }
 
     async function mudaEstadoUsuario(item: UsuarioModel) {
+        if (updatingStatusRef.current) return;
+        updatingStatusRef.current = true;
+        setUpdatingStatusId(Number(item.USU_CODIGO));
         try {
             const repository = new UsuarioRepository();
             await repository.mudaEstadoUsuario(item);
@@ -65,6 +70,9 @@ export default function Usuarios() {
                 text: 'Não foi possível alterar a situação do usuário: ' + String(error),
                 icon: 'error',
             });
+        } finally {
+            updatingStatusRef.current = false;
+            setUpdatingStatusId(null);
         }
     }
 
@@ -75,9 +83,9 @@ export default function Usuarios() {
             message: `Deseja realmente desabilitar o usuário "${item.FUN_NOME || item.USU_LOGIN}"?`,
             type: "danger",
             confirmText: "Sim, Desabilitar",
-            onConfirm: () => {
+            onConfirm: async () => {
+                await mudaEstadoUsuario(item);
                 setModalConfirmacao((prev) => ({ ...prev, isOpen: false }));
-                mudaEstadoUsuario(item);
             },
         });
     }
@@ -89,9 +97,9 @@ export default function Usuarios() {
             message: `Deseja realmente habilitar o usuário "${item.FUN_NOME || item.USU_LOGIN}"?`,
             type: "success",
             confirmText: "Sim, Habilitar",
-            onConfirm: () => {
+            onConfirm: async () => {
+                await mudaEstadoUsuario(item);
                 setModalConfirmacao((prev) => ({ ...prev, isOpen: false }));
-                mudaEstadoUsuario(item);
             },
         });
     }
@@ -143,9 +151,9 @@ export default function Usuarios() {
                 : `Deseja alterar o perfil de "${nomeExibicao}" para Operador? Ele perderá o acesso à Gestão de Usuários.`,
             type: promovendo ? "info" : "warning",
             confirmText: "Sim, Alterar",
-            onConfirm: () => {
+            onConfirm: async () => {
+                await executarAlteracaoPerfil(item, novoPerfil);
                 setModalConfirmacao((prev) => ({ ...prev, isOpen: false }));
-                executarAlteracaoPerfil(item, novoPerfil);
             },
         });
     }
@@ -198,6 +206,8 @@ export default function Usuarios() {
                                         usuarioLogado && Number(usuario.USU_CODIGO) === Number(usuarioLogado.USU_CODIGO)
                                     );
                                     const isUpdatingPerfil = updatingPerfilId === Number(usuario.USU_CODIGO);
+                                    const isUpdatingStatus = updatingStatusId === Number(usuario.USU_CODIGO);
+                                    const isUpdatingLinha = isUpdatingPerfil || isUpdatingStatus;
 
                                     return (
                                         <tr
@@ -229,7 +239,7 @@ export default function Usuarios() {
                                                     <select
                                                         aria-label={`Perfil de ${usuario.FUN_NOME || usuario.USU_LOGIN}`}
                                                         value={perfilAtual}
-                                                        disabled={isProprioUsuario || isUpdatingPerfil}
+                                                        disabled={isProprioUsuario || isUpdatingLinha}
                                                         onChange={(e) =>
                                                             solicitarAlteracaoPerfil(
                                                                 usuario,
@@ -279,21 +289,23 @@ export default function Usuarios() {
                                                 {isAtivo ? (
                                                     <button
                                                         type="button"
+                                                        disabled={isUpdatingLinha}
                                                         onClick={() => desabilitarUsuario(usuario)}
-                                                        className="ek-btn-danger h-8 px-3 text-xs"
+                                                        className="ek-btn-danger h-8 px-3 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                                                         title="Desabilitar acesso do usuário"
                                                     >
-                                                        <UserRoundX className="w-3.5 h-3.5" />
+                                                        {isUpdatingStatus ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserRoundX className="w-3.5 h-3.5" />}
                                                         <span>Desabilitar</span>
                                                     </button>
                                                 ) : (
                                                     <button
                                                         type="button"
+                                                        disabled={isUpdatingLinha}
                                                         onClick={() => habilitaUsuario(usuario)}
-                                                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors"
+                                                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                                         title="Habilitar acesso do usuário"
                                                     >
-                                                        <UserCheck className="w-3.5 h-3.5" />
+                                                        {isUpdatingStatus ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
                                                         <span>Habilitar</span>
                                                     </button>
                                                 )}
@@ -309,12 +321,16 @@ export default function Usuarios() {
 
             <ModalConfirmacao
                 isOpen={modalConfirmacao.isOpen}
-                onClose={() => setModalConfirmacao((prev) => ({ ...prev, isOpen: false }))}
+                onClose={() => {
+                    if (updatingStatusId || updatingPerfilId) return;
+                    setModalConfirmacao((prev) => ({ ...prev, isOpen: false }));
+                }}
                 onConfirm={modalConfirmacao.onConfirm}
                 title={modalConfirmacao.title}
                 message={modalConfirmacao.message}
                 type={modalConfirmacao.type}
                 confirmText={modalConfirmacao.confirmText}
+                isLoading={Boolean(updatingStatusId || updatingPerfilId)}
             />
         </div>
     );

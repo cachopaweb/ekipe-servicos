@@ -79,14 +79,60 @@ function getFileName(path: string): string {
   return rawName;
 }
 
+const GENERATOR_TABLE_MAP: Record<string, [string, string]> = {
+  GEN_ORD: ['ORDENS', 'ORD_CODIGO'],
+  GEN_OS: ['ORD_SER', 'OS_CODIGO'],
+  GEN_ORE: ['ORD_EST', 'ORE_CODIGO'],
+  GEN_FAT: ['FATURAMENTOS', 'FAT_CODIGO'],
+  GEN_FAT2: ['FATURAMENTO2', 'FAT2_CODIGO'],
+  GEN_PF: ['PED_FAT', 'PF_CODIGO'],
+  GEN_PFP: ['PF_PARCELA', 'PP_CODIGO'],
+  GEN_REC: ['RECEBIMENTOS', 'REC_CODIGO'],
+  GEN_MOV: ['MOVIMENTACOES', 'MOV_CODIGO'],
+  GEN_RR: ['REC_PGM', 'RP_CODIGO'],
+  GEN_PAG: ['PAGAMENTOS', 'PAG_CODIGO'],
+  GEN_PP: ['PAG_PGM', 'PP_CODIGO'],
+  GEN_LRC: ['LANCAMENTO_REC_CUS', 'LRC_CODIGO'],
+  GEN_EMPREITADAS: ['EMPREITADAS', 'EMP_CODIGO'],
+  GEN_DAV: ['DAV', 'DAV_CODIGO'],
+  GEN_DP: ['DAV_PRO', 'DP_CODIGO'],
+  GEN_HP: ['HIS_PRO', 'HP_CODIGO'],
+  GEN_ARQUIVOS_OS: ['ARQUIVOS_OS', 'AO_CODIGO'],
+  GEN_VEN: ['VENDAS', 'VEN_CODIGO'],
+  GEN_VE: ['VEN_EST', 'VE_CODIGO'],
+  GEN_PED: ['PEDIDOS', 'PED_CODIGO'],
+  GEN_PE: ['PED_EST', 'PE_CODIGO'],
+};
+
+function isUniqueConstraintError(err: unknown): boolean {
+  const e = err as { response?: { data?: unknown }; message?: string };
+  const raw =
+    typeof e?.response?.data === 'string'
+      ? e.response.data
+      : e?.response?.data
+      ? JSON.stringify(e.response.data)
+      : '';
+  const texto = `${e?.message || ''} ${raw} ${String(err)}`.toLowerCase();
+  return (
+    texto.includes('-803') ||
+    texto.includes('violation of primary') ||
+    texto.includes('unique key')
+  );
+}
+
 async function IncrementaGenerator(generator: string): Promise<number>{
+  const key = generator.trim().toUpperCase();
+  const mapped = GENERATOR_TABLE_MAP[key];
+  if (mapped) {
+    return proximoCodigoGenerator(key, mapped[0], mapped[1]);
+  }
   try
   {
       const response = await api.post('/dataset', {
-          'sql': `SELECT GEN_ID(${generator}, 1) COD FROM RDB$DATABASE`
+          'sql': `SELECT GEN_ID(${key}, 1) COD FROM RDB$DATABASE`
       })
       if (response.status === 200){
-          return (response.data['COD'] as number) + 1;
+          return Number(response.data['COD']);
       }else{
           return 1;
       }
@@ -403,5 +449,5 @@ function formatStatusOrdemLabel(status?: string | null): string {
   return normalized === "ENVIADO" ? "FALTA PEDIDO" : normalized;
 }
 
-export { parseDataCalendario, formatDataInput, normalizarDataPrevisao, isOrdemAtrasada, formatStatusOrdemLabel, horaFormatadaDB, dataHoraFormatadaDB, GeraCodigo, converterDataPontoParaTraco, Status, streamToBlob, mascaraMoedaEvent, mascaraMoeda, FormatDate, IncrementaGenerator, proximoCodigoGenerator, getFileName, toastMixin, formatCurrency, 
+export { parseDataCalendario, formatDataInput, normalizarDataPrevisao, isOrdemAtrasada, formatStatusOrdemLabel, horaFormatadaDB, dataHoraFormatadaDB, GeraCodigo, converterDataPontoParaTraco, Status, streamToBlob, mascaraMoedaEvent, mascaraMoeda, FormatDate, IncrementaGenerator, proximoCodigoGenerator, isUniqueConstraintError, getFileName, toastMixin, formatCurrency, 
   converterDataFormato, DataHoje, converteDoBancoParaString, maskRealToNumber, formatDateDB, dataFormatadaValueInput, dataFormatadaHojeDotValueInput, formatNumber, parseFloatFromString, escapeSql, escapeSqlWrite };

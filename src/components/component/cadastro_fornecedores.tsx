@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Dispatch, SetStateAction, useEffect, useState } from "react"
+import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react"
 import { ClienteModel, Fidelidade, Situacao, TipoPessoa } from "@/app/models/cliente_model"
-import { DataHoje, FormatDate, GeraCodigo, converteDoBancoParaString, dataFormatadaHojeDotValueInput, dataFormatadaValueInput, formatDateDB, mascaraMoedaEvent, maskRealToNumber, toastMixin } from "@/app/functions/utils"
+import { DataHoje, FormatDate, converteDoBancoParaString, formatDateDB, mascaraMoedaEvent, maskRealToNumber, toastMixin } from "@/app/functions/utils"
 import { InputMask, useMask } from '@react-input/mask';
 import dayjs from 'dayjs'
 import ClientRepository from "@/app/repositories/cliente_repository"
@@ -34,6 +34,8 @@ export function Cadastro_fornecedores({ id, setCadastraFornecedor, setListarForn
   const [valorLimiteAux, setvalorLimiteAux] = useState('');
   const [dataCadastro, setDataCadastro] = useState<string | null>(formatDateDB(DataHoje()));
   const [novoFornecedor, setNovoFornecedor] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const salvandoRef = useRef(false);
   const inputRefCpf = useMask({ mask: '___.___.___-__', replacement: { _: /\d/ } });
   const inputRefCnpj = useMask({ mask: '__.___.___/____-__', replacement: { _: /\d/ } });
   const inputRefCep = useMask({ mask: '_____-___', replacement: { _: /\d/ } });
@@ -87,55 +89,74 @@ export function Cadastro_fornecedores({ id, setCadastraFornecedor, setListarForn
   async function inicializaNovoFornecedor() {
     setDataCadastro(DataHoje());
     setNovoFornecedor(true);
-    let cod = await GeraCodigo('FORNECEDORES', 'FOR_CODIGO');
     setFornecedor({
-      ...fornecedor, CODIGO: cod, TIPO: TipoPessoa.FISICA,
-      DATACADASTRO: formatDateDB(DataHoje())
+      CODIGO: 0,
+      NOME: '',
+      ESTADO: 'ATIVO',
+      TIPO: TipoPessoa.FISICA,
+      END_NUMERO: 0,
+      DATACADASTRO: formatDateDB(DataHoje()),
     });
   }
 
 
   async function inicializaFornecedor() {
-    var rep = new FornecedorRepository();
-    var repCidade = new CidadeRepository();
-    let forAux = await rep.getFornecedorById(id ?? 0);
-    setDataCadastro(converteDoBancoParaString(forAux.DATACADASTRO ?? ''));
-    var dataCadastroAux = new Date(forAux.DATACADASTRO ? forAux.DATACADASTRO : '');
-    dataCadastroAux.setDate(dataCadastroAux.getDate() + 1)
+    try {
+      var rep = new FornecedorRepository();
+      var repCidade = new CidadeRepository();
+      let forAux = await rep.getFornecedorById(id ?? 0);
+      setDataCadastro(converteDoBancoParaString(forAux.DATACADASTRO ?? ''));
 
-    setFornecedor({
-      ...forAux,
-      ESTADO: forAux.ESTADO || 'ATIVO',
-      DATACADASTRO: dataFormatadaHojeDotValueInput(dataCadastroAux),
-    });
-    if (forAux.CODCIDADE != null) {
-      let cidadeAux = await repCidade.getCidadeDescricao(forAux.CODCIDADE ?? 0);
-      setQueryCity(cidadeAux.DESCRICAO ?? '');
+      setFornecedor({
+        ...forAux,
+        ESTADO: forAux.ESTADO || 'ATIVO',
+        DATACADASTRO: forAux.DATACADASTRO,
+      });
+      if (forAux.CODCIDADE != null) {
+        let cidadeAux = await repCidade.getCidadeDescricao(forAux.CODCIDADE ?? 0);
+        setQueryCity(cidadeAux.DESCRICAO ?? '');
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao carregar fornecedor: ' + String(error), 'error');
     }
-
   }
 
   const insereLatLongEndereco = async () => {
-    const repo = new CidadeRepository();
-    if (fornecedor.ENDERECO && fornecedor.BAIRRO && fornecedor.CIDADE && fornecedor.END_NUMERO) {
-      const endereco = fornecedor.ENDERECO + ', ' + fornecedor.END_NUMERO;
-      const latLong = await repo.getLatitudeLongitude({ endereco: fornecedor.ENDERECO ?? '', bairro: fornecedor.BAIRRO ?? '', cidadeEstado: fornecedor.CIDADE ?? '' });
-      console.log('endereco:', endereco, 'bairro:', fornecedor.BAIRRO, 'cidade:', fornecedor.CIDADE, 'latLong:', latLong);
-      setFornecedor({ ...fornecedor, LATITUDE: String(latLong[0]), LONGITUDE: String(latLong[1]) });
+    try {
+      const repo = new CidadeRepository();
+      if (fornecedor.ENDERECO && fornecedor.BAIRRO && fornecedor.CIDADE && fornecedor.END_NUMERO) {
+        const latLong = await repo.getLatitudeLongitude({ endereco: fornecedor.ENDERECO ?? '', bairro: fornecedor.BAIRRO ?? '', cidadeEstado: fornecedor.CIDADE ?? '' });
+        setFornecedor({ ...fornecedor, LATITUDE: String(latLong[0]), LONGITUDE: String(latLong[1]) });
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao buscar coordenadas: ' + String(error), 'error');
     }
-
   }
 
 
   const salvaFornecedor = async () => {
-    var rep = new FornecedorRepository();
-    if (await rep.setFornecedor(fornecedor)) {
-      toastMixin.fire('Salvo', 'Salvo com Sucesso!', 'success')
-      setCadastraFornecedor(false);
-      setListarFornecedor(false);
+    if (salvandoRef.current) return;
+    if (!fornecedor.NOME?.trim()) {
+      toastMixin.fire('Atenção', 'Informe o nome do fornecedor.', 'warning');
+      return;
     }
-    else {
-      toastMixin.fire('Erro!', 'Erro ao salvar!', 'error')
+    salvandoRef.current = true;
+    setSalvando(true);
+    try {
+      var rep = new FornecedorRepository();
+      if (await rep.setFornecedor(fornecedor, novoFornecedor)) {
+        toastMixin.fire('Salvo', 'Salvo com Sucesso!', 'success')
+        setCadastraFornecedor(false);
+        setListarFornecedor(false);
+      }
+      else {
+        toastMixin.fire('Erro!', 'Erro ao salvar!', 'error')
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao salvar fornecedor: ' + String(error), 'error')
+    } finally {
+      salvandoRef.current = false;
+      setSalvando(false);
     }
   }
 
@@ -152,7 +173,7 @@ export function Cadastro_fornecedores({ id, setCadastraFornecedor, setListarForn
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="space-y-1.5">
               <Label htmlFor="codigo">Código</Label>
-              <Input id="codigo" disabled={true} value={fornecedor.CODIGO} />
+              <Input id="codigo" disabled={true} value={fornecedor.CODIGO > 0 ? fornecedor.CODIGO : 'Automático'} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tipo">Tipo</Label>
@@ -217,7 +238,10 @@ export function Cadastro_fornecedores({ id, setCadastraFornecedor, setListarForn
                 type="number"
                 value={fornecedor.END_NUMERO}
                 onInput={(e) => (e.currentTarget.value = e.currentTarget.value)}
-                onChange={(e) => setFornecedor({ ...fornecedor, END_NUMERO: Number(e.target.value) })}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setFornecedor({ ...fornecedor, END_NUMERO: Number.isFinite(parsed) ? parsed : 0 });
+                }}
               />
             </div>
             <div className="space-y-1.5">
@@ -359,8 +383,8 @@ export function Cadastro_fornecedores({ id, setCadastraFornecedor, setListarForn
         </div>
 
         <div className="flex justify-end pt-3 border-t border-ek-rule">
-          <Button variant="default" onClick={salvaFornecedor}>
-            {novoFornecedor ? "Cadastrar" : "Alterar"}
+          <Button variant="default" disabled={salvando} onClick={salvaFornecedor}>
+            {salvando ? "Salvando..." : novoFornecedor ? "Cadastrar" : "Alterar"}
           </Button>
         </div>
       </div>

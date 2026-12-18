@@ -1,4 +1,4 @@
-import { escapeSqlWrite, FormatDate, GeraCodigo } from "../functions/utils";
+import { escapeSqlWrite, FormatDate, GeraCodigo, IncrementaGenerator, isUniqueConstraintError } from "../functions/utils";
 import EmpreitadasServicosModel from "../models/empreitada_servicos_model";
 import EmpreitadasModel from "../models/empreitadas_model";
 import api from "../services/api";
@@ -133,10 +133,10 @@ export default class EmpreitadasRepository {
 
   async insereEmpreitada(empreitada: EmpreitadasModel): Promise<number> {
     try {
-      const codigo =
-        empreitada.EMP_CODIGO && empreitada.EMP_CODIGO > 0
-          ? empreitada.EMP_CODIGO
-          : await GeraCodigo("EMPREITADAS", "EMP_CODIGO");
+      const isNova = !empreitada.EMP_CODIGO || empreitada.EMP_CODIGO <= 0;
+      const codigo = isNova
+        ? await IncrementaGenerator("GEN_EMPREITADAS")
+        : empreitada.EMP_CODIGO;
 
       let valor = empreitada.EMP_VALOR;
       if (valor === undefined || valor === null) {
@@ -148,7 +148,7 @@ export default class EmpreitadasRepository {
         : "NULL";
 
       let empFatFinal = empreitada.EMP_FAT && empreitada.EMP_FAT > 0 ? empreitada.EMP_FAT : 0;
-      if (empFatFinal === 0 && empreitada.EMP_CODIGO && empreitada.EMP_CODIGO > 0) {
+      if (!isNova && empFatFinal === 0) {
         const fatCheck = await api.post("/dataset", {
           sql: `SELECT EMP_FAT FROM EMPREITADAS WHERE EMP_CODIGO = ${codigo}`,
         });
@@ -158,39 +158,57 @@ export default class EmpreitadasRepository {
         }
       }
 
-      const sql = `
-        UPDATE OR INSERT INTO EMPREITADAS (
-          EMP_CODIGO,
-          EMP_ORD,
-          EMP_FOR,
-          EMP_FAT,
-          EMP_OBS,
-          EMP_LOCAL_EXECUCAO_SERVICOS,
-          EMP_NFS,
-          EMP_PROTOCOLO,
-          EMP_LOJA,
-          EMP_PEDIDO,
-          EMP_VALOR,
-          EMP_DATA_EMISSAO,
-          EMP_FUN,
-          EMP_COORDENADOR
-        ) VALUES (
-          ${codigo},
-          ${empreitada.EMP_ORD},
-          ${empreitada.EMP_FOR || 0},
-          ${empFatFinal > 0 ? empFatFinal : "NULL"},
-          '${escapeSqlWrite(empreitada.EMP_OBS)}',
-          '${escapeSqlWrite(empreitada.EMP_LOCAL_EXECUCAO_SERVICOS)}',
-          '${escapeSqlWrite(empreitada.EMP_NFS)}',
-          '${escapeSqlWrite(empreitada.EMP_PROTOCOLO)}',
-          '${escapeSqlWrite(empreitada.EMP_LOJA)}',
-          '${escapeSqlWrite(empreitada.EMP_PEDIDO)}',
-          ${Number(valor).toFixed(2)},
-          ${dataEmissaoSql},
-          ${empreitada.EMP_FUN && empreitada.EMP_FUN > 0 ? empreitada.EMP_FUN : "NULL"},
-          '${escapeSqlWrite(empreitada.EMP_COORDENADOR)}'
-        ) MATCHING (EMP_CODIGO)
-      `;
+      const sql = isNova
+        ? `
+          INSERT INTO EMPREITADAS (
+            EMP_CODIGO,
+            EMP_ORD,
+            EMP_FOR,
+            EMP_FAT,
+            EMP_OBS,
+            EMP_LOCAL_EXECUCAO_SERVICOS,
+            EMP_NFS,
+            EMP_PROTOCOLO,
+            EMP_LOJA,
+            EMP_PEDIDO,
+            EMP_VALOR,
+            EMP_DATA_EMISSAO,
+            EMP_FUN,
+            EMP_COORDENADOR
+          ) VALUES (
+            ${codigo},
+            ${empreitada.EMP_ORD},
+            ${empreitada.EMP_FOR || 0},
+            ${empFatFinal > 0 ? empFatFinal : "NULL"},
+            '${escapeSqlWrite(empreitada.EMP_OBS)}',
+            '${escapeSqlWrite(empreitada.EMP_LOCAL_EXECUCAO_SERVICOS)}',
+            '${escapeSqlWrite(empreitada.EMP_NFS)}',
+            '${escapeSqlWrite(empreitada.EMP_PROTOCOLO)}',
+            '${escapeSqlWrite(empreitada.EMP_LOJA)}',
+            '${escapeSqlWrite(empreitada.EMP_PEDIDO)}',
+            ${Number(valor).toFixed(2)},
+            ${dataEmissaoSql},
+            ${empreitada.EMP_FUN && empreitada.EMP_FUN > 0 ? empreitada.EMP_FUN : "NULL"},
+            '${escapeSqlWrite(empreitada.EMP_COORDENADOR)}'
+          )
+        `
+        : `
+          UPDATE EMPREITADAS SET
+            EMP_ORD = ${empreitada.EMP_ORD},
+            EMP_FOR = ${empreitada.EMP_FOR || 0},
+            EMP_FAT = ${empFatFinal > 0 ? empFatFinal : "NULL"},
+            EMP_OBS = '${escapeSqlWrite(empreitada.EMP_OBS)}',
+            EMP_LOCAL_EXECUCAO_SERVICOS = '${escapeSqlWrite(empreitada.EMP_LOCAL_EXECUCAO_SERVICOS)}',
+            EMP_NFS = '${escapeSqlWrite(empreitada.EMP_NFS)}',
+            EMP_PROTOCOLO = '${escapeSqlWrite(empreitada.EMP_PROTOCOLO)}',
+            EMP_LOJA = '${escapeSqlWrite(empreitada.EMP_LOJA)}',
+            EMP_PEDIDO = '${escapeSqlWrite(empreitada.EMP_PEDIDO)}',
+            EMP_VALOR = ${Number(valor).toFixed(2)},
+            EMP_DATA_EMISSAO = ${dataEmissaoSql},
+            EMP_FUN = ${empreitada.EMP_FUN && empreitada.EMP_FUN > 0 ? empreitada.EMP_FUN : "NULL"},
+            EMP_COORDENADOR = '${escapeSqlWrite(empreitada.EMP_COORDENADOR)}'
+          WHERE EMP_CODIGO = ${codigo}
+        `;
 
       const response = await api.post("/dataset", { sql });
       if (response.status !== 200) {
@@ -201,16 +219,21 @@ export default class EmpreitadasRepository {
         const obsLrc = empreitada.EMP_NFS
           ? `OS ${empreitada.EMP_ORD} / NF ${empreitada.EMP_NFS}`
           : `OS ${empreitada.EMP_ORD}`;
-        await api
-          .post("/dataset", {
-            sql: `UPDATE FATURAMENTO2 SET FAT2_VALOR = ${Number(valor).toFixed(2)} WHERE FAT2_CODIGO = ${empFatFinal}`,
-          })
-          .catch(() => {});
-        await api
-          .post("/dataset", {
-            sql: `UPDATE LANCAMENTO_REC_CUS SET LRC_VALOR = ${Number(valor).toFixed(2)}, LRC_OBS = '${escapeSqlWrite(obsLrc)}' WHERE LRC_FAT2 = ${empFatFinal}`,
-          })
-          .catch(() => {});
+        await api.post("/dataset", {
+          sql: `
+            EXECUTE BLOCK AS
+            BEGIN
+              UPDATE FATURAMENTO2
+              SET FAT2_VALOR = ${Number(valor).toFixed(2)}
+              WHERE FAT2_CODIGO = ${empFatFinal};
+
+              UPDATE LANCAMENTO_REC_CUS
+              SET LRC_VALOR = ${Number(valor).toFixed(2)},
+                  LRC_OBS = '${escapeSqlWrite(obsLrc)}'
+              WHERE LRC_FAT2 = ${empFatFinal};
+            END
+          `,
+        });
       }
 
       if (empreitada.ITENS && empreitada.ITENS.length > 0) {
@@ -225,12 +248,8 @@ export default class EmpreitadasRepository {
 
   async insereServicosEmpreitada(servicos: EmpreitadasServicosModel[], empCodigo?: number): Promise<boolean> {
     try {
-      let proximoCodigo = await GeraCodigo("EMPREITADAS_SERVICOS", "ES_CODIGO");
       for (const item of servicos) {
         const isNovo = !item.ES_CODIGO || item.ES_CODIGO <= 0 || item.isNovo;
-        const codServico = isNovo ? proximoCodigo++ : item.ES_CODIGO;
-        item.ES_CODIGO = codServico;
-        delete item.isNovo;
         const empId = empCodigo || item.ES_EMP;
         const valor = item.ES_VALOR ?? 0;
         const qtd = item.ES_QUANTIDADE ?? 1;
@@ -240,27 +259,56 @@ export default class EmpreitadasRepository {
         const desc = escapeSqlWrite(item.DESCRICAO);
         const unidade = escapeSqlWrite(item.ES_UNIDADE || "UN");
 
-        await api.post("/dataset", {
-          sql: `
-            UPDATE OR INSERT INTO EMPREITADAS_SERVICOS (
-              ES_CODIGO,
-              ES_EMP,
-              ES_DESCRICAO,
-              ES_VALOR,
-              ES_PRAZO_CONCLUSAO,
-              ES_QUANTIDADE,
-              ES_UNIDADE
-            ) VALUES (
-              ${codServico},
-              ${empId},
-              '${desc}',
-              ${Number(valor).toFixed(2)},
-              ${dataPrazo},
-              ${qtd},
-              '${unidade}'
-            ) MATCHING (ES_CODIGO)
-          `,
-        });
+        if (isNovo) {
+          for (let tentativa = 0; tentativa < 2; tentativa++) {
+            const codServico = await GeraCodigo("EMPREITADAS_SERVICOS", "ES_CODIGO");
+            try {
+              await api.post("/dataset", {
+                sql: `
+                  INSERT INTO EMPREITADAS_SERVICOS (
+                    ES_CODIGO,
+                    ES_EMP,
+                    ES_DESCRICAO,
+                    ES_VALOR,
+                    ES_PRAZO_CONCLUSAO,
+                    ES_QUANTIDADE,
+                    ES_UNIDADE
+                  ) VALUES (
+                    ${codServico},
+                    ${empId},
+                    '${desc}',
+                    ${Number(valor).toFixed(2)},
+                    ${dataPrazo},
+                    ${qtd},
+                    '${unidade}'
+                  )
+                `,
+              });
+              item.ES_CODIGO = codServico;
+              delete item.isNovo;
+              break;
+            } catch (err) {
+              if (tentativa === 0 && isUniqueConstraintError(err)) {
+                continue;
+              }
+              throw err;
+            }
+          }
+        } else {
+          await api.post("/dataset", {
+            sql: `
+              UPDATE EMPREITADAS_SERVICOS SET
+                ES_DESCRICAO = '${desc}',
+                ES_VALOR = ${Number(valor).toFixed(2)},
+                ES_PRAZO_CONCLUSAO = ${dataPrazo},
+                ES_QUANTIDADE = ${qtd},
+                ES_UNIDADE = '${unidade}'
+              WHERE ES_CODIGO = ${item.ES_CODIGO}
+                AND ES_EMP = ${empId}
+            `,
+          });
+          delete item.isNovo;
+        }
       }
       return true;
     } catch (e) {

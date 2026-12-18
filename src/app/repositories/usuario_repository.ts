@@ -1,5 +1,6 @@
 import api from "../services/api";
 import { FuncionarioModel, PerfilUsuarioTipo, UsuarioModel } from "../models/usuario_model";
+import { isUniqueConstraintError } from "../functions/utils";
 
 export const PERMISSAO_WEB_ADMIN = 'WEB_ADMIN';
 
@@ -71,15 +72,25 @@ export default class UsuarioRepository {
         const existentes = normalizeDatasetArray<{ PER_CODIGO: number }>(checkResp.data);
         if (existentes.length > 0) return;
 
-        const maxResp = await api.post('/dataset', {
-            sql: "SELECT COALESCE(MAX(PER_CODIGO), 0) + 1 AS NOVO_COD FROM PERMISSOES"
-        });
-        const maxRow = Array.isArray(maxResp.data) ? maxResp.data[0] : maxResp.data;
-        const novoCodigo = parseInt(String(maxRow?.NOVO_COD || 1), 10);
+        for (let tentativa = 0; tentativa < 2; tentativa++) {
+            const maxResp = await api.post('/dataset', {
+                sql: "SELECT COALESCE(MAX(PER_CODIGO), 0) + 1 AS NOVO_COD FROM PERMISSOES"
+            });
+            const maxRow = Array.isArray(maxResp.data) ? maxResp.data[0] : maxResp.data;
+            const novoCodigo = parseInt(String(maxRow?.NOVO_COD || 1), 10);
 
-        await api.post('/dataset', {
-            sql: `INSERT INTO PERMISSOES (PER_CODIGO, PER_PERMISSAO, PER_USU) VALUES (${novoCodigo}, '${PERMISSAO_WEB_ADMIN}', ${usuCodigo})`
-        });
+            try {
+                await api.post('/dataset', {
+                    sql: `INSERT INTO PERMISSOES (PER_CODIGO, PER_PERMISSAO, PER_USU) VALUES (${novoCodigo}, '${PERMISSAO_WEB_ADMIN}', ${usuCodigo})`
+                });
+                return;
+            } catch (err) {
+                if (tentativa === 0 && isUniqueConstraintError(err)) {
+                    continue;
+                }
+                throw err;
+            }
+        }
     }
 
     private async inicializarAdminsLegadosSeNecessario(adminUserIds: Set<number>, usuarioLogado?: UsuarioModel | null): Promise<void> {

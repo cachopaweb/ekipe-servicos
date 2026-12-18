@@ -38,6 +38,21 @@ export default class OrdemRepository {
       ? `'${FormatDate(ordem.ORD_PREVISAO_CONCLUSAO)}'`
       : "NULL";
 
+    let ordFatFinal = ordem.ORD_FAT && ordem.ORD_FAT > 0 ? ordem.ORD_FAT : 0;
+    if (ordFatFinal === 0 && ordem.ORD_CODIGO && ordem.ORD_CODIGO > 0) {
+      try {
+        const fatCheck = await api.post("/dataset", {
+          sql: `SELECT ORD_FAT FROM ORDENS WHERE ORD_CODIGO = ${ordem.ORD_CODIGO}`,
+        });
+        const fatRow = Array.isArray(fatCheck.data) ? fatCheck.data[0] : fatCheck.data;
+        if (Number(fatRow?.ORD_FAT || 0) > 0) {
+          ordFatFinal = Number(fatRow.ORD_FAT);
+        }
+      } catch {
+        // Segue com ordFatFinal = 0 se a consulta de preservação falhar
+      }
+    }
+
     const sql = {
       sql: `UPDATE OR INSERT INTO ORDENS (ORD_CODIGO, ORD_DATA, ORD_VALOR, ORD_HORA, ORD_FUN, ORD_CLI, ORD_DATAC, ORD_OBS, ORD_ESTADO,
                  ORD_DESCONTO_P, ORD_DESCONTO_S, ORD_DEVOLUCAO_P, ORD_USADO, ORD_SOLICITACAO, ORD_OBS_ADM, ORD_NFS, ORD_FAT, ORD_FORNECEDOR, ORD_VALOR_DESCONTO, ORD_PORCENTAGEM_DESCONTO, ORD_TOTAL_SEM_DESCONTO,
@@ -53,7 +68,7 @@ export default class OrdemRepository {
       },
                  ${ordem.ORD_DESCONTO_S}, '${escapeSqlWrite(ordem.ORD_DEVOLUCAO_P)}', 0, '${escapeSqlWrite(ordem.ORD_SOLICITACAO)}',
                  '${escapeSqlWrite(ordem.ORD_OBS_ADM)}', '${escapeSqlWrite(ordem.ORD_NFS)}', ${
-        ordem.ORD_FAT ?? 0
+        ordFatFinal
       }, ${ordem.ORD_FORNECEDOR ?? 0}, ${ordem.ORD_VALOR_DESCONTO ?? 0}, ${
         ordem.ORD_PORCENTAGEM_DESCONTO ?? 0
       }, 

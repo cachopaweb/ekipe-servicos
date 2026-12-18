@@ -915,18 +915,6 @@ function OrcamentosContent() {
       await repository.insereordem(ord);
       ordemInserida = true;
 
-      // Executa exclusões pendentes de serviços e produtos no banco apenas ao salvar (R03)
-      for (const codServ of servicosParaExcluir) {
-        if (codServ > 0) {
-          await repository.deleteServicoOrdemPorCodigo(codServ);
-        }
-      }
-      for (const codProd of produtosParaExcluir) {
-        if (codProd > 0) {
-          await prodRepository.deleteProdutoOrdemPorCodigo(codProd);
-        }
-      }
-
       // Salva Serviços em cópia para não mutar estado React em caso de falha parcial
       if (servicosParaSalvar.length > 0) {
         for (const s of servicosParaSalvar) {
@@ -946,6 +934,18 @@ function OrcamentosContent() {
           }
           p.ORE_ORD = codigo;
           await repository.insereProdutos(codigo, p);
+        }
+      }
+
+      // Executa exclusões pendentes de serviços e produtos somente após salvar os novos itens
+      for (const codServ of servicosParaExcluir) {
+        if (codServ > 0) {
+          await repository.deleteServicoOrdemPorCodigo(codServ);
+        }
+      }
+      for (const codProd of produtosParaExcluir) {
+        if (codProd > 0) {
+          await prodRepository.deleteProdutoOrdemPorCodigo(codProd);
         }
       }
 

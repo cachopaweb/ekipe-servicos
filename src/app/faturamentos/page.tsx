@@ -1,6 +1,6 @@
 "use client"
 
-import { Dispatch, SetStateAction, useEffect, useState } from "react";
+import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
 import PedFatModel from "../models/ped_fat_model";
 import PFParcelaModel from "../models/pf_parcela_model";
 import TipoPgmModel from "../models/tipo_pgm_model";
@@ -34,6 +34,7 @@ export default function Faturamentos({ valorTotal, cliFor = { CODIGO: 1, NOME: '
     const [listaTipopgm, setListaTipoPgm] = useState<TipoPgmModel[]>([]);
     const [showModalSalvar, setShowModalSalvar] = useState(false);
     const [isFinishing, setIsFinishing] = useState(false);
+    const finishingRef = useRef(false);
     const [codTipoPgm, setCodTipoPgm] = useState<number | null>(null);
     const [vencimentoStr, setVencimentoStr] = useState(() => formatDataInput(new Date()));
     const [nfsLocal, setNfsLocal] = useState(nfs);
@@ -124,7 +125,8 @@ export default function Faturamentos({ valorTotal, cliFor = { CODIGO: 1, NOME: '
     };
 
     const finalizarFaturamento = async () => {
-        if (isFinishing || !tipoPgmSelecionado) return;
+        if (finishingRef.current || isFinishing || !tipoPgmSelecionado) return;
+        finishingRef.current = true;
         setIsFinishing(true);
         try {
             toastMixin.fire({
@@ -144,8 +146,9 @@ export default function Faturamentos({ valorTotal, cliFor = { CODIGO: 1, NOME: '
             if (showDadosFiscais && model && typeof model === "object") {
                 (model as { ORD_NFS?: string }).ORD_NFS = nfsLocal;
             }
+            const codigoPP = await IncrementaGenerator('GEN_PFP');
             const parcelaUnica: PFParcelaModel = {
-                PP_CODIGO: 0,
+                PP_CODIGO: codigoPP,
                 PP_DUPLICATA: `${codFatura}-1/1`,
                 PP_DESCONTOS: 0,
                 PP_JUROS: 0,
@@ -177,6 +180,7 @@ export default function Faturamentos({ valorTotal, cliFor = { CODIGO: 1, NOME: '
                 icon: 'error'
             });
         } finally {
+            finishingRef.current = false;
             setIsFinishing(false);
         }
     };

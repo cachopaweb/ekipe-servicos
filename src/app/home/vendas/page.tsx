@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 
 import ModalClientes from "./components/modal_clientes";
 import ModalProdutos, { Produto, buscarProdutoPorCodigo } from "./components/modal_produtos";
@@ -628,6 +628,8 @@ export default function Vendas() {
         }
     };
 
+    const operacaoVenda = useMemo(() => new OperacaoVenda(), [showModalFinalizar]);
+
     return (
         <div
             ref={containerRef}
@@ -1129,7 +1131,7 @@ export default function Vendas() {
                     body={
                         <Faturamentos
                             tipoRecPag="R"
-                            Operacao={new OperacaoVenda()}
+                            Operacao={operacaoVenda}
                             pedFat={{
                                 PF_CODIGO: 0,
                                 PF_COD_CLI: cliente?.CODIGO ?? 1,

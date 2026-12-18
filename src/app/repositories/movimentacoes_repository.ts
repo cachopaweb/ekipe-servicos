@@ -1,6 +1,6 @@
 import MovimentacoesModel from "../models/movimentacoes_model";
 import api from "../services/api";
-import { escapeSql, FormatDate } from '@/app/functions/utils'
+import { escapeSqlWrite, FormatDate } from '@/app/functions/utils'
 
 export default class MovimentacoesRepository{
     async getMovimentacoes(data1: Date, data2: Date): Promise<MovimentacoesModel[]>{
@@ -19,9 +19,9 @@ export default class MovimentacoesRepository{
         try {            
             const response = await api.post('/dataset', {
                 'sql': `EXECUTE PROCEDURE INSERE_MOVIMENTACAO(${movimentacao.MOV_CODIGO}, ${movimentacao.MOV_CREDITO}, ${movimentacao.MOV_DEBITO}, 
-                       '${escapeSql(movimentacao.MOV_DESCRICAO)}', '${escapeSql(movimentacao.MOV_TIPO)}', '${FormatDate(movimentacao.MOV_DATA)}', ${movimentacao.MOV_CON}, 
-                       '${FormatDate(movimentacao.MOV_DATAHORA)}', '${escapeSql(movimentacao.MOV_PLANO)}',  '${escapeSql(movimentacao.MOV_NOME)}', ${movimentacao.MOV_CAI}, 
-                        ${movimentacao.MOV_TROCO}, '${escapeSql(movimentacao.PDV)}')`
+                       '${escapeSqlWrite(movimentacao.MOV_DESCRICAO)}', '${escapeSqlWrite(movimentacao.MOV_TIPO)}', '${FormatDate(movimentacao.MOV_DATA)}', ${movimentacao.MOV_CON}, 
+                       '${FormatDate(movimentacao.MOV_DATAHORA)}', '${escapeSqlWrite(movimentacao.MOV_PLANO)}',  '${escapeSqlWrite(movimentacao.MOV_NOME)}', ${movimentacao.MOV_CAI}, 
+                        ${movimentacao.MOV_TROCO}, '${escapeSqlWrite(movimentacao.PDV)}')`
             })
             return response.status === 200;
         } catch (e) {

@@ -16,18 +16,40 @@ import MovimentacoesRepository from "@/app/repositories/movimentacoes_repository
 import PagPgmRepository from "@/app/repositories/pag_pgm_repository";
 import EmpreitadasServicosModel from "@/app/models/empreitada_servicos_model";
 
+import api from "@/app/services/api";
+
 export default class OperacaoEmpreitadas implements OperacoesStrategy{
     codFatura = 0;
     codOperacao = 0;
+    empFor = 0;
     caixaModel: CaixaModel | undefined;
+    private caixaPromise: Promise<CaixaModel | undefined> | null = null;
     nomeCliente: string = '';
 
-    async getCodigoCaixa() {
+    async getCodigoCaixa(): Promise<CaixaModel | undefined> {
         try {
             const repository = new CaixaRepository();
             this.caixaModel = await repository.getCodCaixa(1);
+            return this.caixaModel;
         } catch (error) {
             throw new Error(String(error));
+        }
+    }
+
+    private async ensureCaixa(): Promise<CaixaModel> {
+        if (this.caixaModel?.CAI_CODIGO) return this.caixaModel;
+        if (!this.caixaPromise) {
+            this.caixaPromise = this.getCodigoCaixa();
+        }
+        try {
+            const cx = await this.caixaPromise;
+            if (!cx?.CAI_CODIGO) {
+                throw new Error("Caixa ativo não encontrado para faturamento.");
+            }
+            return cx;
+        } catch (err) {
+            this.caixaPromise = null;
+            throw err;
         }
     }
 
@@ -40,29 +62,52 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
     }
 
     constructor(){
-        // this.getCodigoFatura();
-        this.getCodigoCaixa(); 
+        this.caixaPromise = this.getCodigoCaixa(); 
     }
-
+    
     insereItens2(model?: Object | undefined): Promise<boolean> {
         return Promise.resolve(true);
     }    
     async insereOperacao(model: Object): Promise<boolean> {
         try {
             let result = false;
+            await this.ensureCaixa();
             const repositoryEmpreitadas = new EmpreitadasRepository();
             const repositoryLancamentoReceitaCusto = new LancamentoReceitaCustoRepository();
             const empreitada = model as EmpreitadasModel;
+
+            if (empreitada.EMP_CODIGO > 0) {
+                const checkRes = await api.post("/dataset", {
+                    sql: `SELECT EMP_FAT FROM EMPREITADAS WHERE EMP_CODIGO = ${empreitada.EMP_CODIGO}`,
+                });
+                const empRow = Array.isArray(checkRes.data) ? checkRes.data[0] : checkRes.data;
+                if (Number(empRow?.EMP_FAT || 0) > 0) {
+                    throw new Error(`Esta empreitada (#${empreitada.EMP_CODIGO}) já foi faturada (Fatura #${empRow.EMP_FAT}).`);
+                }
+            }
+
             if (empreitada.EMP_CODIGO === 0){
                 empreitada.EMP_CODIGO = await IncrementaGenerator('GEN_EMPREITADAS');
                 this.codOperacao = empreitada.EMP_CODIGO;
             } 
             this.codOperacao = empreitada.EMP_CODIGO;
+            this.empFor = Number(empreitada.EMP_FOR || 0);
+            if (!this.nomeCliente) {
+                this.nomeCliente = empreitada.FOR_NOME || "";
+            }
             if (!this.codFatura || this.codFatura <= 0) {
                 this.codFatura = await IncrementaGenerator('GEN_FAT2');
             }
+            const valorEmp =
+                empreitada.EMP_VALOR ??
+                empreitada.ITENS?.reduce((acc, it) => acc + (it.ES_VALOR || 0), 0) ??
+                0;
             empreitada.EMP_FAT = this.codFatura;
-            await repositoryEmpreitadas.insereEmpreitada(empreitada);            
+            empreitada.EMP_VALOR = valorEmp;
+            await repositoryEmpreitadas.insereEmpreitada({
+                ...empreitada,
+                ITENS: [],
+            });
             ////                                
             const codLancamento = await IncrementaGenerator('GEN_LRC');
             result = await repositoryLancamentoReceitaCusto.insereLancamento({
@@ -75,7 +120,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                 LRC_HISTORICO: `Empreitada da OS ${empreitada.EMP_ORD}`,
                 LRC_OBS: empreitada.EMP_NFS != undefined ? `OS ${empreitada.EMP_ORD} / NF ${empreitada.EMP_NFS}`: `OS ${empreitada.EMP_ORD}`,
                 LRC_TIPO: 'C',
-                LRC_VALOR: empreitada.EMP_VALOR || 0,
+                LRC_VALOR: valorEmp,
                 LRC_DATAC: '01/01/1900'
             });            
             return result;
@@ -106,9 +151,15 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
             await  repository.inserePedFat(model);
             ////
             const repositoryFaturamento = new Faturamento2Repository()
+            const codFornecedor =
+                this.empFor > 0
+                    ? this.empFor
+                    : model.PF_COD_CLI >= 2000000
+                        ? model.PF_COD_CLI - 2000000
+                        : model.PF_COD_CLI;
             const result = await repositoryFaturamento.insereFaturamento2({
                 FAT2_CODIGO: this.codFatura,
-                FAT2_COD_FDTF: model.PF_COD_CLI-1000000,
+                FAT2_COD_FDTF: codFornecedor,
                 FAT2_DATA: FormatDate(new Date()),
                 FAT2_DESCRICAO: model.PF_COD_PED,
                 FAT2_JUROS: 0,
@@ -126,6 +177,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
     async inserePFParcelas(model: PFParcelaModel[]): Promise<boolean> {
         try {
             let result = false;
+            const caixa = await this.ensureCaixa();
             const repository = new PfParcelaRepository();
             const repositoryPagamento = new PagamentosRepository();
             for (const pf_parcela_model in model) {
@@ -149,7 +201,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                         PAG_FPG: 0,
                         PAG_TIPO: pp.DescricaoTipoPgm!,
                         PAG_CON: pp.PP_TP,
-                        PAG_CAI: this.caixaModel!.CAI_CODIGO,
+                        PAG_CAI: caixa.CAI_CODIGO,
                     });
                     //insere movimentacao caso for a vista
                     if (pp.PP_TP === -1 || pp.PP_ESTADO === 3){
@@ -157,7 +209,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                         const repositoryMovimentacao = new MovimentacoesRepository();
                         result = await repositoryMovimentacao.insereMovimentacoes({
                             MOV_CODIGO: codMov,
-                            MOV_CAI: this.caixaModel!.CAI_CODIGO,
+                            MOV_CAI: caixa.CAI_CODIGO,
                             MOV_CON: 0,
                             MOV_CREDITO: 0,
                             MOV_DEBITO: pp.PP_VALORPG,
@@ -168,7 +220,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                             MOV_NOME: 'SERVIÇOS',
                             MOV_ORDENA: codMov,
                             MOV_PLANO: '2.2',
-                            MOV_SALDOANT: this.caixaModel!.CAI_VALORD,
+                            MOV_SALDOANT: caixa.CAI_VALORD,
                             MOV_TIPO: 2,
                             MOV_TROCO: 0,
                             PDV: 1,
@@ -182,7 +234,7 @@ export default class OperacaoEmpreitadas implements OperacoesStrategy{
                             PP_DATAPGM: FormatDate(new Date()),
                             PP_CHEQUE: 0,
                             PP_PAG: codPagamento,
-                            PP_CAI: this.caixaModel!.CAI_CODIGO,
+                            PP_CAI: caixa.CAI_CODIGO,
                             PP_DESCONTOS: 0,
                             PP_FUN: 1,
                             PP_HORA: horaFormatadaDB(),

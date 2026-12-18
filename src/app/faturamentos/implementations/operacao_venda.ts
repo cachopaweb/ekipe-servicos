@@ -23,15 +23,34 @@ export default class OperacaoVenda implements OperacoesStrategy {
   codFatura = 0;
   codPedFat = 0;
   caixaModel: CaixaModel | undefined;
+  private caixaPromise: Promise<CaixaModel | undefined> | null = null;
   clienteModel: ClienteModel | undefined;
   codDAV: number = 0;
 
-  async getCodigoCaixa() {
+  async getCodigoCaixa(): Promise<CaixaModel | undefined> {
     try {
       const repository = new CaixaRepository();
       this.caixaModel = await repository.getCodCaixa(1);
+      return this.caixaModel;
     } catch (error) {
       throw new Error(String(error));
+    }
+  }
+
+  private async ensureCaixa(): Promise<CaixaModel> {
+    if (this.caixaModel?.CAI_CODIGO) return this.caixaModel;
+    if (!this.caixaPromise) {
+      this.caixaPromise = this.getCodigoCaixa();
+    }
+    try {
+      const cx = await this.caixaPromise;
+      if (!cx?.CAI_CODIGO) {
+        throw new Error("Caixa ativo não encontrado para faturamento.");
+      }
+      return cx;
+    } catch (err) {
+      this.caixaPromise = null;
+      throw err;
     }
   }
 
@@ -45,7 +64,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
 
   constructor() {
     this.getCodigoFatura();
-    this.getCodigoCaixa();
+    this.caixaPromise = this.getCodigoCaixa();
   }
 
   async insereOperacao(model: Object): Promise<boolean> {
@@ -186,6 +205,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
   async inserePFParcelas(model: PFParcelaModel[]): Promise<boolean> {
     try {
       let result = false;
+      const caixa = await this.ensureCaixa();
       const repository = new PfParcelaRepository();
       for (const pf_parcela_model in model) {
         if (Object.prototype.hasOwnProperty.call(model, pf_parcela_model)) {
@@ -197,7 +217,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
           const recebimentosRepository = new RecebimentosRepository()
           recebimentosRepository.insererecebimentos({
             REC_CODIGO: codRecebimento,
-            REC_CAI: this.caixaModel!.CAI_CODIGO,
+            REC_CAI: caixa.CAI_CODIGO,
             REC_CON: 0,
             REC_DATAR: FormatDate(new Date()),
             REC_DESCONTADO: 'N',
@@ -218,7 +238,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
             const repositoryMovimentacao = new MovimentacoesRepository();
             result = await repositoryMovimentacao.insereMovimentacoes({
               MOV_CODIGO: codMov,
-              MOV_CAI: this.caixaModel!.CAI_CODIGO,
+              MOV_CAI: caixa.CAI_CODIGO,
               MOV_CON: 0,
               MOV_CREDITO: pp.PP_VALORPG,
               MOV_DEBITO: 0,
@@ -229,7 +249,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
               MOV_NOME: 'VENDA',
               MOV_ORDENA: codMov,
               MOV_PLANO: '1.1',
-              MOV_SALDOANT: this.caixaModel!.CAI_VALORD,
+              MOV_SALDOANT: caixa.CAI_VALORD,
               MOV_TIPO: 2,
               MOV_TROCO: 0,
               PDV: 1,
@@ -244,7 +264,7 @@ export default class OperacaoVenda implements OperacoesStrategy {
               RP_DATAPGM: FormatDate(new Date()),
               RP_CHEQUE: 0,
               RP_REC: codRecebimento,
-              RP_CAI: this.caixaModel!.CAI_CODIGO,
+              RP_CAI: caixa.CAI_CODIGO,
               RP_DESCONTOS: 0,
               RP_FUN: 1,
               RP_HORA: horaFormatadaDB(),

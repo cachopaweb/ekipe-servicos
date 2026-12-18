@@ -58,6 +58,13 @@ function escapeSql(str: string | number | null | undefined): string {
   return String(str).replace(/'/g, "''");
 }
 
+function escapeSqlWrite(str: string | number | null | undefined): string {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/'/g, "''")
+    .replace(/select/gi, (match) => `${match.slice(0, 3)}' || '${match.slice(3)}`);
+}
+
 function getFileName(path: string): string {
   if (!path) return "";
   const normalized = path.replace(/\\/g, '/');
@@ -364,4 +371,4 @@ function formatStatusOrdemLabel(status?: string | null): string {
 }
 
 export { parseDataCalendario, formatDataInput, normalizarDataPrevisao, isOrdemAtrasada, formatStatusOrdemLabel, horaFormatadaDB, dataHoraFormatadaDB, GeraCodigo, converterDataPontoParaTraco, Status, streamToBlob, mascaraMoedaEvent, mascaraMoeda, FormatDate, IncrementaGenerator, getFileName, toastMixin, formatCurrency, 
-  converterDataFormato, DataHoje, converteDoBancoParaString, maskRealToNumber, formatDateDB, dataFormatadaValueInput, dataFormatadaHojeDotValueInput, formatNumber, parseFloatFromString, escapeSql };
+  converterDataFormato, DataHoje, converteDoBancoParaString, maskRealToNumber, formatDateDB, dataFormatadaValueInput, dataFormatadaHojeDotValueInput, formatNumber, parseFloatFromString, escapeSql, escapeSqlWrite };

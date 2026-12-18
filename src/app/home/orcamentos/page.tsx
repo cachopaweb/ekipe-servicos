@@ -1194,6 +1194,8 @@ function OrcamentosContent() {
     setShowFaturamento(true);
   };
 
+  const operacaoOrdens = useMemo(() => new OperacaoOrdens(), [showFaturamento]);
+
   return (
     <div className="flex flex-col w-full min-h-full bg-white p-4 sm:p-6 pb-20 lg:pb-6 gap-4 font-sans text-ek-text">
       {/* 1. Header Superior com Status e Ações */}
@@ -1539,7 +1541,7 @@ function OrcamentosContent() {
           body={
             <Faturamentos
               tipoRecPag="R"
-              Operacao={new OperacaoOrdens()}
+              Operacao={operacaoOrdens}
               pedFat={{
                 PF_CODIGO: 0,
                 PF_COD_CLI: clienteSelecionado.CODIGO,

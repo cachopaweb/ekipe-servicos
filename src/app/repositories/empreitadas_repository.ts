@@ -1,12 +1,7 @@
-import { FormatDate, GeraCodigo } from "../functions/utils";
+import { escapeSqlWrite, FormatDate, GeraCodigo } from "../functions/utils";
 import EmpreitadasServicosModel from "../models/empreitada_servicos_model";
 import EmpreitadasModel from "../models/empreitadas_model";
 import api from "../services/api";
-
-function escapeSql(str: string | number | null | undefined): string {
-  if (str === null || str === undefined) return "";
-  return String(str).replace(/'/g, "''");
-}
 
 export default class EmpreitadasRepository {
   async buscaEmpreitadas(codigo: number): Promise<EmpreitadasModel[]> {
@@ -152,6 +147,17 @@ export default class EmpreitadasRepository {
         ? `'${FormatDate(empreitada.EMP_DATA_EMISSAO)}'`
         : "NULL";
 
+      let empFatFinal = empreitada.EMP_FAT && empreitada.EMP_FAT > 0 ? empreitada.EMP_FAT : 0;
+      if (empFatFinal === 0 && empreitada.EMP_CODIGO && empreitada.EMP_CODIGO > 0) {
+        const fatCheck = await api.post("/dataset", {
+          sql: `SELECT EMP_FAT FROM EMPREITADAS WHERE EMP_CODIGO = ${codigo}`,
+        });
+        const fatRow = Array.isArray(fatCheck.data) ? fatCheck.data[0] : fatCheck.data;
+        if (Number(fatRow?.EMP_FAT || 0) > 0) {
+          empFatFinal = Number(fatRow.EMP_FAT);
+        }
+      }
+
       const sql = `
         UPDATE OR INSERT INTO EMPREITADAS (
           EMP_CODIGO,
@@ -172,17 +178,17 @@ export default class EmpreitadasRepository {
           ${codigo},
           ${empreitada.EMP_ORD},
           ${empreitada.EMP_FOR || 0},
-          ${empreitada.EMP_FAT && empreitada.EMP_FAT > 0 ? empreitada.EMP_FAT : "NULL"},
-          '${escapeSql(empreitada.EMP_OBS)}',
-          '${escapeSql(empreitada.EMP_LOCAL_EXECUCAO_SERVICOS)}',
-          '${escapeSql(empreitada.EMP_NFS)}',
-          '${escapeSql(empreitada.EMP_PROTOCOLO)}',
-          '${escapeSql(empreitada.EMP_LOJA)}',
-          '${escapeSql(empreitada.EMP_PEDIDO)}',
+          ${empFatFinal > 0 ? empFatFinal : "NULL"},
+          '${escapeSqlWrite(empreitada.EMP_OBS)}',
+          '${escapeSqlWrite(empreitada.EMP_LOCAL_EXECUCAO_SERVICOS)}',
+          '${escapeSqlWrite(empreitada.EMP_NFS)}',
+          '${escapeSqlWrite(empreitada.EMP_PROTOCOLO)}',
+          '${escapeSqlWrite(empreitada.EMP_LOJA)}',
+          '${escapeSqlWrite(empreitada.EMP_PEDIDO)}',
           ${Number(valor).toFixed(2)},
           ${dataEmissaoSql},
           ${empreitada.EMP_FUN && empreitada.EMP_FUN > 0 ? empreitada.EMP_FUN : "NULL"},
-          '${escapeSql(empreitada.EMP_COORDENADOR)}'
+          '${escapeSqlWrite(empreitada.EMP_COORDENADOR)}'
         ) MATCHING (EMP_CODIGO)
       `;
 
@@ -191,18 +197,18 @@ export default class EmpreitadasRepository {
         throw new Error("Falha ao salvar cabeçalho da empreitada.");
       }
 
-      if (empreitada.EMP_FAT && empreitada.EMP_FAT > 0) {
+      if (empFatFinal > 0) {
         const obsLrc = empreitada.EMP_NFS
           ? `OS ${empreitada.EMP_ORD} / NF ${empreitada.EMP_NFS}`
           : `OS ${empreitada.EMP_ORD}`;
         await api
           .post("/dataset", {
-            sql: `UPDATE FATURAMENTO2 SET FAT2_VALOR = ${Number(valor).toFixed(2)} WHERE FAT2_CODIGO = ${empreitada.EMP_FAT}`,
+            sql: `UPDATE FATURAMENTO2 SET FAT2_VALOR = ${Number(valor).toFixed(2)} WHERE FAT2_CODIGO = ${empFatFinal}`,
           })
           .catch(() => {});
         await api
           .post("/dataset", {
-            sql: `UPDATE LANCAMENTO_REC_CUS SET LRC_VALOR = ${Number(valor).toFixed(2)}, LRC_OBS = '${escapeSql(obsLrc)}' WHERE LRC_FAT2 = ${empreitada.EMP_FAT}`,
+            sql: `UPDATE LANCAMENTO_REC_CUS SET LRC_VALOR = ${Number(valor).toFixed(2)}, LRC_OBS = '${escapeSqlWrite(obsLrc)}' WHERE LRC_FAT2 = ${empFatFinal}`,
           })
           .catch(() => {});
       }
@@ -231,8 +237,8 @@ export default class EmpreitadasRepository {
         const dataPrazo = item.ES_PRAZO_CONCLUSAO
           ? `'${FormatDate(item.ES_PRAZO_CONCLUSAO)}'`
           : "NULL";
-        const desc = escapeSql(item.DESCRICAO);
-        const unidade = escapeSql(item.ES_UNIDADE || "UN");
+        const desc = escapeSqlWrite(item.DESCRICAO);
+        const unidade = escapeSqlWrite(item.ES_UNIDADE || "UN");
 
         await api.post("/dataset", {
           sql: `

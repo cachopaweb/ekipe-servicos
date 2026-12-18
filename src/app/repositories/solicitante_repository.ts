@@ -1,5 +1,6 @@
 import api from "../services/api";
 import { SolicitanteModel } from "../models/solicitante_model";
+import { escapeSqlWrite, isUniqueConstraintError } from "../functions/utils";
 
 export default class SolicitanteRepository {
   async getSolicitantes(incluirInativos: boolean = false): Promise<SolicitanteModel[]> {
@@ -28,47 +29,65 @@ export default class SolicitanteRepository {
     try {
       const isEdicao = Boolean(model.SOL_CODIGO && model.SOL_CODIGO > 0);
       let codigo = isEdicao ? Math.trunc(Number(model.SOL_CODIGO)) : 0;
-      if (!codigo || codigo <= 0) {
-        const resMax = await api.post("/dataset", {
-          sql: "SELECT COALESCE(MAX(SOL_CODIGO), 0) + 1 AS NOVO_COD FROM SOLICITANTES",
-        });
-        const maxVal = Array.isArray(resMax.data)
-          ? resMax.data[0]?.NOVO_COD
-          : resMax.data?.NOVO_COD;
-        codigo = parseInt(String(maxVal || 1), 10);
-      }
 
-      const nomeLimpo = (model.SOL_NOME || "").trim().toUpperCase().replace(/'/g, "''");
-      const foneLimpo = (model.SOL_TELEFONE || "").trim().replace(/'/g, "''");
-      const regiaoLimpo = (model.SOL_REGIAO || "").trim().toUpperCase().replace(/'/g, "''");
+      const nomeLimpo = escapeSqlWrite((model.SOL_NOME || "").trim().toUpperCase());
+      const foneLimpo = escapeSqlWrite((model.SOL_TELEFONE || "").trim());
+      const regiaoLimpo = escapeSqlWrite((model.SOL_REGIAO || "").trim().toUpperCase());
       const ativoFlag: "S" | "N" =
         model.SOL_ATIVO && model.SOL_ATIVO.trim().toUpperCase() === "N" ? "N" : "S";
 
-      const sql = `
-        UPDATE OR INSERT INTO SOLICITANTES (
-          SOL_CODIGO,
-          SOL_NOME,
-          SOL_TELEFONE,
-          SOL_REGIAO,
-          SOL_ATIVO
-        ) VALUES (
-          ${codigo},
-          '${nomeLimpo}',
-          '${foneLimpo}',
-          '${regiaoLimpo}',
-          '${ativoFlag}'
-        ) MATCHING (SOL_CODIGO)
-      `;
-
-      await api.post("/dataset", { sql });
-
       if (isEdicao) {
-        const sqlSyncOrdens = `
-          UPDATE ORDENS
-          SET ORD_SOLICITANTE_NOME = '${nomeLimpo}'
-          WHERE ORD_SOLICITANTE_ID = ${codigo}
+        const sqlBlock = `
+          EXECUTE BLOCK AS
+          BEGIN
+            UPDATE SOLICITANTES
+            SET SOL_NOME = '${nomeLimpo}',
+                SOL_TELEFONE = '${foneLimpo}',
+                SOL_REGIAO = '${regiaoLimpo}',
+                SOL_ATIVO = '${ativoFlag}'
+            WHERE SOL_CODIGO = ${codigo};
+
+            UPDATE ORDENS
+            SET ORD_SOLICITANTE_NOME = '${nomeLimpo}'
+            WHERE ORD_SOLICITANTE_ID = ${codigo};
+          END
         `;
-        await api.post("/dataset", { sql: sqlSyncOrdens });
+        await api.post("/dataset", { sql: sqlBlock });
+      } else {
+        for (let tentativa = 0; tentativa < 2; tentativa++) {
+          const resMax = await api.post("/dataset", {
+            sql: "SELECT COALESCE(MAX(SOL_CODIGO), 0) + 1 AS NOVO_COD FROM SOLICITANTES",
+          });
+          const maxVal = Array.isArray(resMax.data)
+            ? resMax.data[0]?.NOVO_COD
+            : resMax.data?.NOVO_COD;
+          codigo = parseInt(String(maxVal || 1), 10);
+
+          const sqlInsert = `
+            INSERT INTO SOLICITANTES (
+              SOL_CODIGO,
+              SOL_NOME,
+              SOL_TELEFONE,
+              SOL_REGIAO,
+              SOL_ATIVO
+            ) VALUES (
+              ${codigo},
+              '${nomeLimpo}',
+              '${foneLimpo}',
+              '${regiaoLimpo}',
+              '${ativoFlag}'
+            )
+          `;
+          try {
+            await api.post("/dataset", { sql: sqlInsert });
+            break;
+          } catch (err) {
+            if (tentativa === 0 && isUniqueConstraintError(err)) {
+              continue;
+            }
+            throw err;
+          }
+        }
       }
 
       return {

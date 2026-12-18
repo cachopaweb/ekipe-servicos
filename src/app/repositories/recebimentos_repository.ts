@@ -192,10 +192,12 @@ export default class RecebimentosRepository {
       const descricaoEstorno = `ESTORNO OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`;
 
       let caiCodigo = Number(recPgmRow?.RP_CAI) || recebimento.REC_CAI || 1;
+      let codMovEstorno = 0;
       if (valorEstorno > 0) {
         const caixaRepo = new CaixaRepository();
         const caixa = await caixaRepo.getCodCaixa(1);
         caiCodigo = caixa?.CAI_CODIGO || caiCodigo;
+        codMovEstorno = await IncrementaGenerator("GEN_MOV");
       }
 
       const pfParcelaSql =
@@ -210,7 +212,7 @@ export default class RecebimentosRepository {
       const estornoSql =
         valorEstorno > 0
           ? `EXECUTE PROCEDURE INSERE_MOVIMENTACAO(
-               GEN_ID(GEN_MOV, 1) + 1, 0, ${valorEstorno}, '${escapeSqlWrite(descricaoEstorno)}',
+               ${codMovEstorno}, 0, ${valorEstorno}, '${escapeSqlWrite(descricaoEstorno)}',
                '2', '${dataHoje}', 0, '${dataHoje}', '1.6', 'ORDEM',
                ${caiCodigo}, 0, '1'
              );`

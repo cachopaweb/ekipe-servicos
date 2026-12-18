@@ -127,7 +127,9 @@ export function Mapa({ clienteCodigo }: propsMapa) {
       });
       const latStr = String(latLog[0]);
       const lonStr = String(latLog[1]);
-      repository.addLatLong({ ...clienteAux, LATITUDE: latStr, LONGITUDE: lonStr });
+      await repository
+        .addLatLong({ ...clienteAux, LATITUDE: latStr, LONGITUDE: lonStr })
+        .catch((err) => console.error("Erro ao salvar coordenadas do cliente:", err));
       setCliente({ ...clienteAux, LATITUDE: latStr, LONGITUDE: lonStr });
       setCentro(latLog);
       setLatitude(latStr);
@@ -161,17 +163,46 @@ export function Mapa({ clienteCodigo }: propsMapa) {
     return R * c; // Distância em quilômetros
   }
 
-  function atualizaLocalizacao() {
-    setCarregando(true);
-    const repository = new ClientRepository();
-    if (cliente?.CODIGO !== undefined) {
-      repository.addLatLong({ ...cliente, LATITUDE: latitude, LONGITUDE: longitude });
-      setCliente({ ...cliente, LATITUDE: latitude, LONGITUDE: longitude });
-    } else {
-      console.error("Cliente CODIGO is undefined. Cannot update cliente.");
+  async function atualizaLocalizacao() {
+    if (!isConvertibleToNumber(latitude, longitude)) {
+      toastMixin.fire({
+        icon: "warning",
+        title: "Coordenadas inválidas",
+        text: "Informe valores numéricos válidos para latitude e longitude.",
+      });
+      return;
     }
-    setCentro([Number(latitude), Number(longitude)]);
-    setCarregando(false);
+    if (!cliente?.CODIGO) {
+      toastMixin.fire({
+        icon: "warning",
+        title: "Cliente não selecionado",
+        text: "Selecione um cliente antes de atualizar a localização.",
+      });
+      return;
+    }
+    setCarregando(true);
+    try {
+      const repository = new ClientRepository();
+      const latTrim = latitude.trim();
+      const lonTrim = longitude.trim();
+      await repository.addLatLong({ ...cliente, LATITUDE: latTrim, LONGITUDE: lonTrim });
+      setCliente({ ...cliente, LATITUDE: latTrim, LONGITUDE: lonTrim });
+      setCentro([Number(latTrim), Number(lonTrim)]);
+      toastMixin.fire({
+        icon: "success",
+        title: "Localização atualizada",
+        text: "Coordenadas do cliente salvas com sucesso.",
+      });
+    } catch (error) {
+      console.error("Erro ao atualizar localização:", error);
+      toastMixin.fire({
+        icon: "error",
+        title: "Erro ao atualizar localização",
+        text: String(error),
+      });
+    } finally {
+      setCarregando(false);
+    }
   }
 
   function MarcacaoCliente({ initialPosition }: { initialPosition: [number, number] }) {

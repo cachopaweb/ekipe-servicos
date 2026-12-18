@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Dispatch, SetStateAction, useEffect, useState } from "react"
+import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react"
 import { ClienteModel, Fidelidade, Situacao, TipoPessoa } from "@/app/models/cliente_model"
-import { DataHoje, FormatDate, GeraCodigo, converteDoBancoParaString, dataFormatadaHojeDotValueInput, dataFormatadaValueInput, formatDateDB, mascaraMoedaEvent, maskRealToNumber, toastMixin } from "@/app/functions/utils"
+import { DataHoje, FormatDate, converteDoBancoParaString, formatDateDB, mascaraMoeda, mascaraMoedaEvent, maskRealToNumber, toastMixin } from "@/app/functions/utils"
 import { InputMask, useMask } from '@react-input/mask';
 import dayjs from 'dayjs'
 import ClientRepository from "@/app/repositories/cliente_repository"
@@ -33,6 +33,8 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
   const [dataNascimento, setDataNascimento] = useState<string | null>(null);
   const [dataCadastro, setDataCadastro] = useState<string | null>(formatDateDB(DataHoje()));
   const [novoCliente, setNovoCliente] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const salvandoRef = useRef(false);
   const inputRefCpf = useMask({ mask: '___.___.___-__', replacement: { _: /\d/ } });
   const inputRefCnpj = useMask({ mask: '__.___.___/____-__', replacement: { _: /\d/ } });
   const inputRefCep = useMask({ mask: '_____-___', replacement: { _: /\d/ } });
@@ -55,13 +57,6 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
   useEffect(() => {
     cliente.TIPO == TipoPessoa.FISICA ? setEhCpf(true) : setEhCpf(false);
   }, [cliente])
-
-
-
-  useEffect(() => {
-    const valor = maskRealToNumber(valorLimiteAux);
-    setCliente({ ...cliente, LIMITE: valor ? valor : 0 })
-  }, [valorLimiteAux]);
 
 
   function escolheCidade(cidade: CidadeModel) {
@@ -93,56 +88,88 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
   async function inicializaNovoCliente() {
     setDataCadastro(DataHoje());
     setNovoCliente(true);
-    let cod = await GeraCodigo('CLIENTES', 'CLI_CODIGO');
+    setvalorLimiteAux('');
     setCliente({
-      ...cliente, CODIGO: cod, TIPO: TipoPessoa.FISICA,
-      FIDELIDADE: Fidelidade.NENHUMA, DATACADASTRO: formatDateDB(DataHoje())
+      CODIGO: 0,
+      NOME: '',
+      ESTADO: 'ATIVO',
+      TIPO: TipoPessoa.FISICA,
+      FIDELIDADE: Fidelidade.NENHUMA,
+      INADIPLENCIA: 0,
+      DESCONTO: 0,
+      LIMITE: 0,
+      DATACADASTRO: formatDateDB(DataHoje()),
     });
   }
 
 
   async function inicializaCliente() {
-    var rep = new ClientRepository();
-    var repCidade = new CidadeRepository();
-    let cliAux = await rep.getClienteById(id ?? 0);
-    setDataCadastro(converteDoBancoParaString(cliAux.DATACADASTRO ?? ''));
-    var dataCadastroAux = new Date(cliAux.DATACADASTRO ? cliAux.DATACADASTRO : '');
-    dataCadastroAux.setDate(dataCadastroAux.getDate() + 1)
+    try {
+      var rep = new ClientRepository();
+      var repCidade = new CidadeRepository();
+      let cliAux = await rep.getClienteById(id ?? 0);
+      setDataCadastro(converteDoBancoParaString(cliAux.DATACADASTRO ?? ''));
+      setvalorLimiteAux(cliAux.LIMITE ? mascaraMoeda(Number(cliAux.LIMITE)) : '');
 
-    setCliente({
-      ...cliAux,
-      ESTADO: cliAux.ESTADO || 'ATIVO',
-      DATACADASTRO: dataFormatadaHojeDotValueInput(dataCadastroAux),
-    });
-    if (cliAux.CODCIDADE != null) {
-      let cidadeAux = await repCidade.getCidadeDescricao(cliAux.CODCIDADE ?? 0);
-      setQueryCity(cidadeAux.DESCRICAO ?? '');
+      setCliente({
+        ...cliAux,
+        ESTADO: cliAux.ESTADO || 'ATIVO',
+        DATACADASTRO: cliAux.DATACADASTRO,
+      });
+      if (cliAux.CODCIDADE != null) {
+        let cidadeAux = await repCidade.getCidadeDescricao(cliAux.CODCIDADE ?? 0);
+        setQueryCity(cidadeAux.DESCRICAO ?? '');
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao carregar cliente: ' + String(error), 'error');
     }
-
-
   }
 
   const desabilitaCliente = async () => {
-    var rep = new ClientRepository();
-    if (await rep.desabilitaCliente(cliente)) {
-      toastMixin.fire('Deletado', 'Cliente deletado com Sucesso!', 'warning')
-      setCadastrarCliente(false);
-      setListarCliente(false);
-    }
-    else {
-      toastMixin.fire('Erro!', 'Erro ao salvar!', 'error')
+    if (salvandoRef.current) return;
+    salvandoRef.current = true;
+    setSalvando(true);
+    try {
+      var rep = new ClientRepository();
+      if (await rep.desabilitaCliente(cliente)) {
+        toastMixin.fire('Deletado', 'Cliente deletado com Sucesso!', 'warning')
+        setCadastrarCliente(false);
+        setListarCliente(false);
+      }
+      else {
+        toastMixin.fire('Erro!', 'Erro ao deletar!', 'error')
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao deletar cliente: ' + String(error), 'error')
+    } finally {
+      salvandoRef.current = false;
+      setSalvando(false);
     }
   }
 
   const salvaCliente = async () => {
-    var rep = new ClientRepository();
-    if (await rep.setCliente(cliente)) {
-      toastMixin.fire('Salvo', 'Salvo com Sucesso!', 'success')
-      setCadastrarCliente(false);
-      setListarCliente(false);
+    if (salvandoRef.current) return;
+    if (!cliente.NOME?.trim()) {
+      toastMixin.fire('Atenção', 'Informe o nome do cliente.', 'warning');
+      return;
     }
-    else {
-      toastMixin.fire('Erro!', 'Erro ao salvar!', 'error')
+    salvandoRef.current = true;
+    setSalvando(true);
+    try {
+      var rep = new ClientRepository();
+      if (await rep.setCliente(cliente, novoCliente)) {
+        toastMixin.fire('Salvo', 'Salvo com Sucesso!', 'success')
+        setCadastrarCliente(false);
+        setListarCliente(false);
+      }
+      else {
+        toastMixin.fire('Erro!', 'Erro ao salvar!', 'error')
+      }
+    } catch (error) {
+      toastMixin.fire('Erro!', 'Erro ao salvar cliente: ' + String(error), 'error')
+    } finally {
+      salvandoRef.current = false;
+      setSalvando(false);
     }
   }
 
@@ -159,7 +186,7 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="space-y-1.5">
               <Label htmlFor="codigo">Código</Label>
-              <Input id="codigo" disabled={true} value={cliente.CODIGO} />
+              <Input id="codigo" disabled={true} value={cliente.CODIGO > 0 ? cliente.CODIGO : 'Automático'} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tipo">Tipo</Label>
@@ -302,7 +329,10 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
                 id="inadiplencia"
                 value={cliente.INADIPLENCIA}
                 type="number"
-                onChange={(e) => setCliente({ ...cliente, INADIPLENCIA: parseInt(e.target.value) })}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setCliente({ ...cliente, INADIPLENCIA: Number.isFinite(parsed) ? parsed : 0 });
+                }}
               />
             </div>
             <div className="space-y-1.5">
@@ -311,7 +341,10 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
                 id="desconto"
                 value={cliente.DESCONTO}
                 type="number"
-                onChange={(e) => setCliente({ ...cliente, DESCONTO: parseInt(e.target.value) })}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setCliente({ ...cliente, DESCONTO: Number.isFinite(parsed) ? parsed : 0 });
+                }}
               />
             </div>
             <div className="space-y-1.5">
@@ -337,7 +370,10 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
                 value={valorLimiteAux ?? ""}
                 onChange={(event) => {
                   mascaraMoedaEvent(event);
-                  setvalorLimiteAux(event.target.value);
+                  const valStr = event.target.value;
+                  setvalorLimiteAux(valStr);
+                  const valor = maskRealToNumber(valStr);
+                  setCliente({ ...cliente, LIMITE: Number.isFinite(valor) ? valor : 0 });
                 }}
                 className="uppercase tabular-nums"
                 type="text"
@@ -477,12 +513,12 @@ export function Cadastro_clientes({ id, setCadastrarCliente, setListarCliente }:
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-ek-rule">
           {!novoCliente && (
-            <Button variant="destructive" onClick={desabilitaCliente}>
+            <Button variant="destructive" disabled={salvando} onClick={desabilitaCliente}>
               Deletar
             </Button>
           )}
-          <Button variant="default" onClick={salvaCliente}>
-            {novoCliente ? "Cadastrar" : "Alterar"}
+          <Button variant="default" disabled={salvando} onClick={salvaCliente}>
+            {salvando ? "Salvando..." : novoCliente ? "Cadastrar" : "Alterar"}
           </Button>
         </div>
       </div>

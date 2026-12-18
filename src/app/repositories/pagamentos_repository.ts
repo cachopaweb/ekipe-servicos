@@ -1,15 +1,10 @@
-import { FormatDate, horaFormatadaDB, IncrementaGenerator } from "../functions/utils";
+import { escapeSql, escapeSqlWrite, FormatDate, horaFormatadaDB, IncrementaGenerator } from "../functions/utils";
 import PagamentosModel, {
   EstornarPagamentoParams,
   PagamentoEmpreitadaItem,
   RegistrarPagamentoParams,
 } from "../models/pagamentos_model";
 import api from "../services/api";
-
-function escapeSql(str: string | number | null | undefined): string {
-  if (str === null || str === undefined) return "";
-  return String(str).replace(/'/g, "''");
-}
 
 function getRows<T>(data: any): T[] {
   if (!data) return [];
@@ -25,8 +20,8 @@ export default class PagamentosRepository {
         sql: `UPDATE OR INSERT INTO PAGAMENTOS (PAG_CODIGO, PAG_VALOR, PAG_VENCIMENTO, PAG_JUROS, PAG_ESTADO, PAG_DUPLICATA, PAG_FPG,
                         PAG_FAT2, PAG_DESCONTOS, PAG_CAI, PAG_TIPO, PAG_SITUACAO, PAG_OBS, PAG_CON, PAG_DATAC)
                         VALUES (${pagamentos.PAG_CODIGO}, ${pagamentos.PAG_VALOR}, '${FormatDate(pagamentos.PAG_VENCIMENTO)}', ${pagamentos.PAG_JUROS}, ${pagamentos.PAG_ESTADO}, 
-                                '${pagamentos.PAG_DUPLICATA}', ${pagamentos.PAG_FPG}, ${pagamentos.PAG_FAT2}, ${pagamentos.PAG_DESCONTOS}, ${pagamentos.PAG_CAI}, 
-                                '${pagamentos.PAG_TIPO}', ${pagamentos.PAG_SITUACAO}, '${escapeSql(pagamentos.PAG_OBS ?? "")}', ${pagamentos.PAG_CON}, '${FormatDate(pagamentos.PAG_DATAC)}')
+                                '${escapeSqlWrite(pagamentos.PAG_DUPLICATA)}', ${pagamentos.PAG_FPG}, ${pagamentos.PAG_FAT2}, ${pagamentos.PAG_DESCONTOS}, ${pagamentos.PAG_CAI}, 
+                                '${escapeSqlWrite(pagamentos.PAG_TIPO)}', ${pagamentos.PAG_SITUACAO}, '${escapeSqlWrite(pagamentos.PAG_OBS ?? "")}', ${pagamentos.PAG_CON}, '${FormatDate(pagamentos.PAG_DATAC)}')
                         MATCHING (PAG_CODIGO)`,
       });
       return response.status === 200;
@@ -104,40 +99,16 @@ export default class PagamentosRepository {
     const dataFormatada = FormatDate(params.data || new Date());
 
     try {
-      let currentFat = params.empFat;
-
-      // Se a empreitada ainda não tiver vínculo financeiro (EMP_FAT), inicializa o faturamento
-      if (!currentFat || currentFat <= 0) {
-        currentFat = await IncrementaGenerator("GEN_FAT2");
-        const empCheck = await api.post("/dataset", {
-          sql: `SELECT EMP_VALOR, EMP_NFS FROM EMPREITADAS WHERE EMP_CODIGO = ${params.empCodigo}`,
-        });
-        const empRow = getRows<any>(empCheck.data)[0];
-        const valorTotalEmp = Math.max(Number(empRow?.EMP_VALOR || 0), valorFixed);
-        const obsLrc = empRow?.EMP_NFS
-          ? `OS ${params.ordCodigo} / NF ${empRow.EMP_NFS}`
-          : `OS ${params.ordCodigo}`;
-
-        await api.post("/dataset", {
-          sql: `UPDATE EMPREITADAS SET EMP_FAT = ${currentFat} WHERE EMP_CODIGO = ${params.empCodigo}`,
-        });
-
-        // Insere registro no faturamento2
-        await api.post("/dataset", {
-          sql: `INSERT INTO FATURAMENTO2 (FAT2_CODIGO, FAT2_VALOR, FAT2_TIPO, FAT2_TIPOPGM, FAT2_PARCELAS, FAT2_DATA, FAT2_COD_FDTF)
-                VALUES (${currentFat}, ${valorTotalEmp}, 2, 2, 1, '${dataFormatada}', ${params.empFor || 1})`,
-        });
-
-        // Insere registro em LANCAMENTO_REC_CUS para visibilidade do financeiro
-        const codLrc = await IncrementaGenerator("GEN_LRC");
-        await api.post("/dataset", {
-          sql: `INSERT INTO LANCAMENTO_REC_CUS (LRC_CODIGO, LRC_CLI_FOR, LRC_DATA, LRC_FAT, LRC_FAT2, LRC_FUN, LRC_HISTORICO, LRC_OBS, LRC_TIPO, LRC_VALOR, LRC_DATAC)
-                VALUES (${codLrc}, ${params.empFor || 1}, '${dataFormatada}', 0, ${currentFat}, ${params.funCodigo || 1}, 'Empreitada da OS ${params.ordCodigo}', '${escapeSql(obsLrc)}', 'C', ${valorTotalEmp}, '1900-01-01')`,
-        });
-      }
+      const empCheck = await api.post("/dataset", {
+        sql: `SELECT EMP_FAT, EMP_VALOR, EMP_NFS, EMP_FOR FROM EMPREITADAS WHERE EMP_CODIGO = ${params.empCodigo}`,
+      });
+      const empRow = getRows<any>(empCheck.data)[0];
+      const dbEmpFat = Number(empRow?.EMP_FAT || 0);
+      let currentFat = dbEmpFat > 0 ? dbEmpFat : Number(params.empFat || 0);
+      const precisaInicializarFat = currentFat <= 0;
 
       // Idempotência: verificar se operação com este idempotencyKey já foi registrada (A12)
-      if (params.idempotencyKey) {
+      if (!precisaInicializarFat && params.idempotencyKey) {
         const checkSql = `
           SELECT FIRST 1 PAG_CODIGO, PAG_VALOR, PAG_FAT2
           FROM PAGAMENTOS
@@ -156,33 +127,74 @@ export default class PagamentosRepository {
         }
       }
 
-      // Gera código para o pagamento
+      let initFatSql = "";
+      if (precisaInicializarFat) {
+        currentFat = await IncrementaGenerator("GEN_FAT2");
+        const valorTotalEmp = Math.max(Number(empRow?.EMP_VALOR || 0), valorFixed);
+        const obsLrc = empRow?.EMP_NFS
+          ? `OS ${params.ordCodigo} / NF ${empRow.EMP_NFS}`
+          : `OS ${params.ordCodigo}`;
+        const rawEmpFor = Number(empRow?.EMP_FOR || params.empFor || 1);
+        const codForn = rawEmpFor >= 2000000 ? rawEmpFor - 2000000 : rawEmpFor;
+        const codLrc = await IncrementaGenerator("GEN_LRC");
+
+        initFatSql = `
+          UPDATE EMPREITADAS
+          SET EMP_FAT = ${currentFat}
+          WHERE EMP_CODIGO = ${params.empCodigo}
+            AND COALESCE(EMP_FAT, 0) = 0;
+
+          IF (ROW_COUNT = 1) THEN
+          BEGIN
+            INSERT INTO FATURAMENTO2 (FAT2_CODIGO, FAT2_VALOR, FAT2_TIPO, FAT2_TIPOPGM, FAT2_PARCELAS, FAT2_DATA, FAT2_COD_FDTF)
+            VALUES (${currentFat}, ${valorTotalEmp}, 2, 2, 1, '${dataFormatada}', ${codForn});
+
+            INSERT INTO LANCAMENTO_REC_CUS (LRC_CODIGO, LRC_CLI_FOR, LRC_DATA, LRC_FAT, LRC_FAT2, LRC_FUN, LRC_HISTORICO, LRC_OBS, LRC_TIPO, LRC_VALOR, LRC_DATAC)
+            VALUES (${codLrc}, ${codForn}, '${dataFormatada}', 0, ${currentFat}, ${params.funCodigo || 1}, 'Empreitada da OS ${params.ordCodigo}', '${escapeSqlWrite(obsLrc)}', 'C', ${valorTotalEmp}, '1900-01-01');
+        `;
+      }
+
       const codPag = await IncrementaGenerator("GEN_PAG");
+      const codPP = await IncrementaGenerator("GEN_PP");
       const duplicata = params.duplicata || `Baixa ${codPag}`;
       const obsTexto = params.idempotencyKey
         ? `[IDEMP:${params.idempotencyKey}] ${params.obs || ""}`.trim()
         : params.obs || "";
+      const horaAtual = horaFormatadaDB();
 
-      // Insere na tabela PAGAMENTOS (PAG_ESTADO = 3 -> Quitado/Pago)
-      await api.post("/dataset", {
-        sql: `INSERT INTO PAGAMENTOS (
+      const insertPagamentosSql = `
+        INSERT INTO PAGAMENTOS (
           PAG_CODIGO, PAG_VALOR, PAG_VENCIMENTO, PAG_ESTADO, PAG_DUPLICATA, PAG_TIPO,
           PAG_FAT2, PAG_OBS, PAG_CAI, PAG_FPG, PAG_CON, PAG_DATAC, PAG_SITUACAO, PAG_JUROS, PAG_DESCONTOS
         ) VALUES (
-          ${codPag}, ${valorFixed}, '${dataFormatada}', 3, '${escapeSql(duplicata)}', '${escapeSql(params.formaPgm || "DINHEIRO")}',
-          ${currentFat}, '${escapeSql(obsTexto)}', 2, 1, -1, '1900-01-01', 0, 0, 0
-        )`,
-      });
+          ${codPag}, ${valorFixed}, '${dataFormatada}', 3, '${escapeSqlWrite(duplicata)}', '${escapeSqlWrite(params.formaPgm || "DINHEIRO")}',
+          ${currentFat}, '${escapeSqlWrite(obsTexto)}', 2, 1, -1, '1900-01-01', 0, 0, 0
+        );
 
-      // Insere na tabela PAG_PGM (evento de saída financeira)
-      const codPP = await IncrementaGenerator("GEN_PP");
-      await api.post("/dataset", {
-        sql: `INSERT INTO PAG_PGM (
+        INSERT INTO PAG_PGM (
           PP_CODIGO, PP_DATAPGM, PP_DINHEIRO, PP_CHEQUE, PP_PAG, PP_HORA, PP_CAI, PP_FUN, PP_JUROS, PP_DESCONTOS
         ) VALUES (
-          ${codPP}, '${dataFormatada}', ${valorFixed}, 0, ${codPag}, '${horaFormatadaDB()}', 2, ${params.funCodigo || 1}, 0, 0
-        )`,
-      });
+          ${codPP}, '${dataFormatada}', ${valorFixed}, 0, ${codPag}, '${horaAtual}', 2, ${params.funCodigo || 1}, 0, 0
+        );
+      `;
+
+      const blockSql = precisaInicializarFat
+        ? `
+          EXECUTE BLOCK AS
+          BEGIN
+            ${initFatSql}
+            ${insertPagamentosSql}
+            END
+          END
+        `
+        : `
+          EXECUTE BLOCK AS
+          BEGIN
+            ${insertPagamentosSql}
+          END
+        `;
+
+      await api.post("/dataset", { sql: blockSql });
 
       return {
         codPag,
@@ -197,20 +209,26 @@ export default class PagamentosRepository {
 
   async estornarPagamentoEmpreitada(params: EstornarPagamentoParams): Promise<boolean> {
     try {
-      const motivoFormatado = `[ESTORNADO em ${FormatDate(new Date())}: ${escapeSql(params.motivo)}]`;
-      await api.post("/dataset", {
-        sql: `UPDATE PAGAMENTOS 
-              SET PAG_ESTADO = 1, 
-                  PAG_SITUACAO = -1, 
-                  PAG_OBS = COALESCE(PAG_OBS, '') || ' ${motivoFormatado}' 
-              WHERE PAG_CODIGO = ${params.codPag}`,
-      });
+      const motivoFormatado = `[ESTORNADO em ${FormatDate(new Date())}: ${params.motivo}]`;
+      const sql = `
+        EXECUTE BLOCK AS
+        BEGIN
+          UPDATE PAGAMENTOS
+          SET PAG_ESTADO = 1,
+              PAG_SITUACAO = -1,
+              PAG_OBS = COALESCE(PAG_OBS, '') || ' ${escapeSqlWrite(motivoFormatado)}'
+          WHERE PAG_CODIGO = ${params.codPag}
+            AND PAG_ESTADO = 3;
 
-      await api.post("/dataset", {
-        sql: `UPDATE PAG_PGM 
-              SET PP_DINHEIRO = 0 
-              WHERE PP_PAG = ${params.codPag}`,
-      });
+          IF (ROW_COUNT = 1) THEN
+          BEGIN
+            UPDATE PAG_PGM
+            SET PP_DINHEIRO = 0
+            WHERE PP_PAG = ${params.codPag};
+          END
+        END
+      `;
+      await api.post("/dataset", { sql });
 
       return true;
     } catch (e) {
@@ -227,36 +245,43 @@ export default class PagamentosRepository {
   }): Promise<boolean> {
     try {
       const dataFormatada = FormatDate(params.data || new Date());
-      await api.post("/dataset", {
-        sql: `UPDATE PAGAMENTOS 
-              SET PAG_ESTADO = 3, 
-                  PAG_SITUACAO = 0 
-              WHERE PAG_CODIGO = ${params.codPag}`,
-      });
+      const horaAtual = horaFormatadaDB();
 
       const checkPgm = await api.post("/dataset", {
         sql: `SELECT FIRST 1 PP_CODIGO FROM PAG_PGM WHERE PP_PAG = ${params.codPag}`,
       });
       const pgmRows = getRows<any>(checkPgm.data);
+      const hasPgm = pgmRows.length > 0 && Boolean(pgmRows[0]?.PP_CODIGO);
+      const codPP = hasPgm ? 0 : await IncrementaGenerator("GEN_PP");
 
-      if (pgmRows.length > 0 && pgmRows[0].PP_CODIGO) {
-        await api.post("/dataset", {
-          sql: `UPDATE PAG_PGM 
-                SET PP_DATAPGM = '${dataFormatada}', 
-                    PP_DINHEIRO = ${params.valor || 0}, 
-                    PP_HORA = '${horaFormatadaDB()}' 
-                WHERE PP_PAG = ${params.codPag}`,
-        });
-      } else {
-        const codPP = await IncrementaGenerator("GEN_PP");
-        await api.post("/dataset", {
-          sql: `INSERT INTO PAG_PGM (
-            PP_CODIGO, PP_DATAPGM, PP_DINHEIRO, PP_CHEQUE, PP_PAG, PP_HORA, PP_CAI, PP_FUN, PP_JUROS, PP_DESCONTOS
-          ) VALUES (
-            ${codPP}, '${dataFormatada}', ${params.valor || 0}, 0, ${params.codPag}, '${horaFormatadaDB()}', 2, ${params.funCodigo || 1}, 0, 0
-          )`,
-        });
-      }
+      const pgmSql = hasPgm
+        ? `UPDATE PAG_PGM
+           SET PP_DATAPGM = '${dataFormatada}',
+               PP_DINHEIRO = ${params.valor || 0},
+               PP_HORA = '${horaAtual}'
+           WHERE PP_PAG = ${params.codPag};`
+        : `INSERT INTO PAG_PGM (
+             PP_CODIGO, PP_DATAPGM, PP_DINHEIRO, PP_CHEQUE, PP_PAG, PP_HORA, PP_CAI, PP_FUN, PP_JUROS, PP_DESCONTOS
+           ) VALUES (
+             ${codPP}, '${dataFormatada}', ${params.valor || 0}, 0, ${params.codPag}, '${horaAtual}', 2, ${params.funCodigo || 1}, 0, 0
+           );`;
+
+      const sql = `
+        EXECUTE BLOCK AS
+        BEGIN
+          UPDATE PAGAMENTOS
+          SET PAG_ESTADO = 3,
+              PAG_SITUACAO = 0
+          WHERE PAG_CODIGO = ${params.codPag}
+            AND PAG_ESTADO <> 3;
+
+          IF (ROW_COUNT = 1) THEN
+          BEGIN
+            ${pgmSql}
+          END
+        END
+      `;
+      await api.post("/dataset", { sql });
 
       return true;
     } catch (e) {

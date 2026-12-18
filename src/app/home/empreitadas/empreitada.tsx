@@ -1,6 +1,6 @@
 "use client";
 
-import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from "react";
+import { Dispatch, SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   Save,
@@ -979,6 +979,7 @@ export default function EmpreitadaModal({
   const [showModalImprimirEmpreitadas, setShowModalImprimirEmpreitadas] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [isSalvando, setIsSalvando] = useState(false);
+  const salvandoRef = useRef(false);
   // Pagamentos parciais e histórico (E05 / R02)
   const [pagamentos, setPagamentos] = useState<PagamentoEmpreitadaItem[]>([]);
   const [carregandoPagamentos, setCarregandoPagamentos] = useState(false);
@@ -986,7 +987,11 @@ export default function EmpreitadaModal({
   const [showModalEstorno, setShowModalEstorno] = useState(false);
   const [pagamentoParaEstornar, setPagamentoParaEstornar] = useState<PagamentoEmpreitadaItem | null>(null);
   const [isRegistrandoPagamento, setIsRegistrandoPagamento] = useState(false);
+  const registrandoPagRef = useRef(false);
   const [isEstornando, setIsEstornando] = useState(false);
+  const [baixandoPagId, setBaixandoPagId] = useState<number | null>(null);
+  const baixandoPagRef = useRef<number | null>(null);
+  const operacaoEmpreitadas = useMemo(() => new OperacaoEmpreitadas(), [showFaturamento]);
 
 
   // Confirmação de exclusão de serviço
@@ -1098,7 +1103,8 @@ export default function EmpreitadaModal({
     duplicata: string;
     obs: string;
   }) => {
-    if (!empreitada || empreitada.EMP_CODIGO === 0) return;
+    if (registrandoPagRef.current || !empreitada || empreitada.EMP_CODIGO === 0) return;
+    registrandoPagRef.current = true;
     setIsRegistrandoPagamento(true);
     try {
       const repPag = new PagamentosRepository();
@@ -1142,6 +1148,7 @@ export default function EmpreitadaModal({
         icon: "error",
       });
     } finally {
+      registrandoPagRef.current = false;
       setIsRegistrandoPagamento(false);
     }
   };
@@ -1186,6 +1193,9 @@ export default function EmpreitadaModal({
   };
 
   const handleDarBaixa = async (item: PagamentoEmpreitadaItem) => {
+    if (baixandoPagRef.current !== null) return;
+    baixandoPagRef.current = item.PAG_CODIGO;
+    setBaixandoPagId(item.PAG_CODIGO);
     try {
       const repPag = new PagamentosRepository();
       const repEmp = new EmpreitadasRepository();
@@ -1216,6 +1226,9 @@ export default function EmpreitadaModal({
         text: String(err),
         icon: "error",
       });
+    } finally {
+      baixandoPagRef.current = null;
+      setBaixandoPagId(null);
     }
   };
 
@@ -1451,6 +1464,8 @@ export default function EmpreitadaModal({
   }
 
   const handleSalvarEmpreitada = async () => {
+    if (salvandoRef.current) return;
+    salvandoRef.current = true;
     try {
       setIsSalvando(true);
       const rep = new EmpreitadasRepository();
@@ -1459,15 +1474,7 @@ export default function EmpreitadaModal({
       const valorInformado = maskRealToNumber(valorNfStr);
       const valorFinal = valorInformado > 0 ? valorInformado : totalCalc;
 
-      // 1. Executar exclusões pendentes de serviços no banco
-      for (const cod of servicosParaExcluir) {
-        if (cod > 0) {
-          await rep.deleteServicoEmpreitada(cod);
-        }
-      }
-      setServicosParaExcluir([]);
-
-      // 2. Montar objeto com campos completos
+      // 1. Montar objeto com campos completos preservando vínculo financeiro
       const payload: EmpreitadasModel = {
         EMP_CODIGO: empreitada?.EMP_CODIGO || 0,
         EMP_ORD: ordem.ORD_CODIGO,
@@ -1484,12 +1491,21 @@ export default function EmpreitadaModal({
         EMP_VALOR: valorFinal,
         EMP_FAT: empreitada?.EMP_FAT,
         LRC_FAT2: empreitada?.LRC_FAT2,
+        VALOR_RECEBIDO: empreitada?.VALOR_RECEBIDO ?? 0,
         ITENS: itens,
         FORNECEDOR: empreitada?.FORNECEDOR || fornecedor,
       };
 
-      // 3. Persistir
+      // 2. Persistir cabeçalho e serviços antes de excluir itens removidos
       const codigoPersistido = await rep.insereEmpreitada(payload);
+
+      for (const cod of servicosParaExcluir) {
+        if (cod > 0) {
+          await rep.deleteServicoEmpreitada(cod);
+        }
+      }
+      setServicosParaExcluir([]);
+
       payload.EMP_CODIGO = codigoPersistido;
       setEmpreitada(payload);
       setEmpreitadaSelecionada(payload);
@@ -1525,6 +1541,7 @@ export default function EmpreitadaModal({
         icon: "error",
       });
     } finally {
+      salvandoRef.current = false;
       setIsSalvando(false);
     }
   };
@@ -2086,11 +2103,12 @@ export default function EmpreitadaModal({
                                   {isPendente && (
                                     <button
                                       type="button"
+                                      disabled={baixandoPagId === pag.PAG_CODIGO}
                                       onClick={() => handleDarBaixa(pag)}
-                                      className="px-2 py-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-[6px] transition-colors"
+                                      className="px-2 py-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-[6px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                       title="Confirmar quitação desta parcela"
                                     >
-                                      Dar baixa
+                                      {baixandoPagId === pag.PAG_CODIGO ? "Baixando..." : "Dar baixa"}
                                     </button>
                                   )}
                                 </td>
@@ -2281,7 +2299,7 @@ export default function EmpreitadaModal({
           body={
             <Faturamentos
               tipoRecPag="P"
-              Operacao={new OperacaoEmpreitadas()}
+              Operacao={operacaoEmpreitadas}
               pedFat={{
                 PF_CODIGO: 0,
                 PF_COD_CLI: empreitada?.FORNECEDOR?.CODIGO ?? 0,
@@ -2289,7 +2307,7 @@ export default function EmpreitadaModal({
                 PF_CAMPO_FAT: "EMP_FAT",
                 PF_CAMPO_PED: "EMP_CODIGO",
                 PF_CLIENTE: empreitada?.FORNECEDOR?.NOME ?? "",
-                PF_COD_PED: ordem.ORD_CODIGO,
+                PF_COD_PED: empreitada?.EMP_CODIGO ?? 0,
                 PF_DATA: FormatDate(new Date()),
                 PF_DATAC: "01/01/1900",
                 PF_DESCONTO: 0,
@@ -2302,14 +2320,32 @@ export default function EmpreitadaModal({
                 PF_VALORB: 0,
                 PF_VALORPG: 0,
               }}
-              model={empreitada!}
+              model={{
+                ...empreitada!,
+                EMP_VALOR: maskRealToNumber(valorNfStr) || totalServicosCalculado,
+              }}
               itens={itens}
               cliFor={fornecedor}
               setShowModal={setShowFaturamento}
-              setFaturado={(fat) => {
+              setFaturado={async (fat) => {
                 setFoiFaturado(fat);
-                if (fat && onSaveSuccess) {
-                  onSaveSuccess();
+                if (fat) {
+                  if (empreitada?.EMP_CODIGO) {
+                    try {
+                      const repEmp = new EmpreitadasRepository();
+                      const updatedEmp = await repEmp.buscaEmpreitadaById(empreitada.EMP_CODIGO);
+                      if (updatedEmp) {
+                        setEmpreitada(updatedEmp);
+                        setEmpreitadaSelecionada(updatedEmp);
+                        if (updatedEmp.EMP_FAT) {
+                          await carregaPagamentos(updatedEmp.EMP_FAT);
+                        }
+                      }
+                    } catch (err) {
+                      console.error("Erro ao recarregar empreitada faturada:", err);
+                    }
+                  }
+                  onSaveSuccess?.();
                 }
               }}
               valorTotal={

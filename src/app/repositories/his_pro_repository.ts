@@ -1,4 +1,4 @@
-import { escapeSql, FormatDate } from "../functions/utils";
+import { escapeSqlWrite, FormatDate } from "../functions/utils";
 import HisProModel from "../models/his_pro_model";
 import api from "../services/api";
 
@@ -9,9 +9,9 @@ function safeNumber(val: unknown, fallback = 0): number {
 
 export default class HisProRepository {
     async insereHisPro(hp: HisProModel): Promise<boolean> {
-        const origem = escapeSql((hp.HP_ORIGEM || "").substring(0, 30));
-        const doc = escapeSql(hp.HP_DOC || "");
-        const tipo = escapeSql(hp.HP_TIPO || "S");
+        const origem = escapeSqlWrite((hp.HP_ORIGEM || "").substring(0, 30));
+        const doc = escapeSqlWrite(hp.HP_DOC || "");
+        const tipo = escapeSqlWrite(hp.HP_TIPO || "S");
 
         try {
             const response = await api.post('/dataset', {

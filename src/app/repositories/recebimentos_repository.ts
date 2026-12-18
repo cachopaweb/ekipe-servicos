@@ -1,5 +1,5 @@
 import {
-  escapeSql,
+  escapeSqlWrite,
   FormatDate,
   horaFormatadaDB,
   IncrementaGenerator,
@@ -22,11 +22,6 @@ export interface CancelarBaixaRecebimentoParams {
   funCodigo?: number;
 }
 
-function sanitizarTextoExecSql(texto: string): string {
-  // Evita que UnitDataset.Controller interprete 'SELECT' no nome do cliente como Query.Open()
-  return (texto || "").replace(/select/gi, "S.ELECT");
-}
-
 export default class RecebimentosRepository {
   async insererecebimentos(recebimentos: recebimentosModel): Promise<boolean> {
     try {
@@ -35,9 +30,9 @@ export default class RecebimentosRepository {
                         REC_FPG, REC_FAT, REC_JUROS, REC_DESCONTOS, REC_CAI, REC_TIPO, REC_CON, REC_DATAR, REC_SITUACAO,
                         REC_DESCONTADO, REC_OBS)
                         VALUES (${recebimentos.REC_CODIGO}, ${recebimentos.REC_VALOR}, '${FormatDate(recebimentos.REC_VENCIMENTO)}', '${recebimentos.REC_ESTADO}', 
-                                '${escapeSql(recebimentos.REC_DUPLICATA)}', ${recebimentos.REC_FPG}, ${recebimentos.REC_FAT}, ${recebimentos.REC_JUROS},
-                                ${recebimentos.REC_DESCONTOS}, ${recebimentos.REC_CAI}, '${escapeSql(recebimentos.REC_TIPO)}', ${recebimentos.REC_CON}, 
-                                '${FormatDate(recebimentos.REC_DATAR)}', ${recebimentos.REC_SITUACAO}, '${escapeSql(recebimentos.REC_DESCONTADO)}', '${escapeSql(recebimentos.REC_OBS ?? "")}')
+                                '${escapeSqlWrite(recebimentos.REC_DUPLICATA)}', ${recebimentos.REC_FPG}, ${recebimentos.REC_FAT}, ${recebimentos.REC_JUROS},
+                                ${recebimentos.REC_DESCONTOS}, ${recebimentos.REC_CAI}, '${escapeSqlWrite(recebimentos.REC_TIPO)}', ${recebimentos.REC_CON}, 
+                                '${FormatDate(recebimentos.REC_DATAR)}', ${recebimentos.REC_SITUACAO}, '${escapeSqlWrite(recebimentos.REC_DESCONTADO)}', '${escapeSqlWrite(recebimentos.REC_OBS ?? "")}')
                         MATCHING (REC_CODIGO)`,
       });
       return response.status === 200;
@@ -80,12 +75,8 @@ export default class RecebimentosRepository {
     try {
       const dataFormatada = FormatDate(dataPagamento || new Date());
       const valorRecebido = Number(recebimento.REC_VALOR) || 0;
-      const formaLimpa = sanitizarTextoExecSql(
-        (formaPgm || recebimento.REC_TIPO || "DINHEIRO").trim()
-      );
-      const descricaoBaixa = sanitizarTextoExecSql(
-        `OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`
-      );
+      const formaLimpa = (formaPgm || recebimento.REC_TIPO || "DINHEIRO").trim();
+      const descricaoBaixa = `OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`;
       const horaAtual = horaFormatadaDB();
       const juros = Number(recebimento.REC_JUROS) || 0;
       const descontos = Number(recebimento.REC_DESCONTOS) || 0;
@@ -117,7 +108,7 @@ export default class RecebimentosRepository {
           ? `UPDATE PF_PARCELA
              SET PP_ESTADO = 3,
                  PP_VALORPG = ${valorRecebido}
-             WHERE PP_DUPLICATA = '${escapeSql(sanitizarTextoExecSql(recebimento.REC_DUPLICATA))}'
+             WHERE PP_DUPLICATA = '${escapeSqlWrite(recebimento.REC_DUPLICATA)}'
                AND PP_PF = ${pfCodigo};`
           : "";
 
@@ -148,7 +139,7 @@ export default class RecebimentosRepository {
           SET REC_ESTADO = 3,
               REC_SITUACAO = 0,
               REC_DATAR = '${dataFormatada}',
-              REC_TIPO = '${escapeSql(formaLimpa)}'
+              REC_TIPO = '${escapeSqlWrite(formaLimpa)}'
           WHERE REC_CODIGO = ${recebimento.REC_CODIGO}
             AND REC_ESTADO <> 3;
 
@@ -156,7 +147,7 @@ export default class RecebimentosRepository {
           BEGIN
             ${pfParcelaSql}
             EXECUTE PROCEDURE INSERE_MOVIMENTACAO(
-              ${codMov}, ${valorRecebido}, 0, '${escapeSql(descricaoBaixa)}',
+              ${codMov}, ${valorRecebido}, 0, '${escapeSqlWrite(descricaoBaixa)}',
               '2', '${dataFormatada}', 0, '${dataFormatada}', '1.6', 'ORDEM',
               ${caiCodigo}, 0, '1'
             );
@@ -198,9 +189,7 @@ export default class RecebimentosRepository {
 
       const valorEstorno = Number(recPgmRow?.RP_DINHEIRO) || Number(recebimento.REC_VALOR) || 0;
       const dataHoje = FormatDate(new Date());
-      const descricaoEstorno = sanitizarTextoExecSql(
-        `ESTORNO OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`
-      );
+      const descricaoEstorno = `ESTORNO OS - ${recebimento.REC_FAT} - ${clienteNome || ""}`;
 
       let caiCodigo = Number(recPgmRow?.RP_CAI) || recebimento.REC_CAI || 1;
       if (valorEstorno > 0) {
@@ -214,14 +203,14 @@ export default class RecebimentosRepository {
           ? `UPDATE PF_PARCELA
              SET PP_ESTADO = 1,
                  PP_VALORPG = 0
-             WHERE PP_DUPLICATA = '${escapeSql(sanitizarTextoExecSql(recebimento.REC_DUPLICATA))}'
+             WHERE PP_DUPLICATA = '${escapeSqlWrite(recebimento.REC_DUPLICATA)}'
                AND PP_PF = ${pfCodigo};`
           : "";
 
       const estornoSql =
         valorEstorno > 0
           ? `EXECUTE PROCEDURE INSERE_MOVIMENTACAO(
-               GEN_ID(GEN_MOV, 1) + 1, 0, ${valorEstorno}, '${escapeSql(descricaoEstorno)}',
+               GEN_ID(GEN_MOV, 1) + 1, 0, ${valorEstorno}, '${escapeSqlWrite(descricaoEstorno)}',
                '2', '${dataHoje}', 0, '${dataHoje}', '1.6', 'ORDEM',
                ${caiCodigo}, 0, '1'
              );`

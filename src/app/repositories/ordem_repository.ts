@@ -1,4 +1,4 @@
-import { escapeSql, FormatDate, horaFormatadaDB } from "../functions/utils";
+import { escapeSql, escapeSqlWrite, FormatDate, horaFormatadaDB } from "../functions/utils";
 import OrdEstModel from "../models/ord_est_model";
 import OrdSerModel from "../models/ord_ser_model";
 import OrdemModel from "../models/ordem_model";
@@ -48,25 +48,22 @@ export default class OrdemRepository {
       }',
                  ${ordem.ORD_FUN}, ${ordem.ORD_CLI}, '${
         ordem.ORD_DATAC ? FormatDate(ordem.ORD_DATAC) : "1900-01-01"
-      }', '${ordem.ORD_OBS.replace(/'/g, "''")}', '${ordem.ORD_ESTADO}', ${
+      }', '${escapeSqlWrite(ordem.ORD_OBS)}', '${escapeSqlWrite(ordem.ORD_ESTADO)}', ${
         ordem.ORD_DESCONTO_P
       },
-                 ${ordem.ORD_DESCONTO_S}, '${ordem.ORD_DEVOLUCAO_P.replace(
-        /'/g,
-        "''"
-      )}', 0, '${ordem.ORD_SOLICITACAO.replace(/'/g, "''")}',
-                 '${ordem.ORD_OBS_ADM.replace(/'/g, "''")}', '${ordem.ORD_NFS}', ${
+                 ${ordem.ORD_DESCONTO_S}, '${escapeSqlWrite(ordem.ORD_DEVOLUCAO_P)}', 0, '${escapeSqlWrite(ordem.ORD_SOLICITACAO)}',
+                 '${escapeSqlWrite(ordem.ORD_OBS_ADM)}', '${escapeSqlWrite(ordem.ORD_NFS)}', ${
         ordem.ORD_FAT ?? 0
       }, ${ordem.ORD_FORNECEDOR ?? 0}, ${ordem.ORD_VALOR_DESCONTO ?? 0}, ${
         ordem.ORD_PORCENTAGEM_DESCONTO ?? 0
       }, 
                  ${ordem.ORD_TOTAL_SEM_DESCONTO ?? 0},
-                 '${(ordem.ORD_OM || "").replace(/'/g, "''")}',
-                 '${(ordem.ORD_PEDIDO_COMPRA || "").replace(/'/g, "''")}',
+                 '${escapeSqlWrite(ordem.ORD_OM)}',
+                 '${escapeSqlWrite(ordem.ORD_PEDIDO_COMPRA)}',
                  ${dataPrevisaoSql},
-                 '${(ordem.ORD_JUSTIFICATIVA_ATRASO || "").replace(/'/g, "''")}',
+                 '${escapeSqlWrite(ordem.ORD_JUSTIFICATIVA_ATRASO)}',
                  ${ordem.ORD_SOLICITANTE_ID && ordem.ORD_SOLICITANTE_ID > 0 ? ordem.ORD_SOLICITANTE_ID : "NULL"},
-                 '${(ordem.ORD_SOLICITANTE_NOME || "").replace(/'/g, "''")}')
+                 '${escapeSqlWrite(ordem.ORD_SOLICITANTE_NOME)}')
                  MATCHING (ORD_CODIGO)`,
     };
     try {
@@ -85,11 +82,8 @@ export default class OrdemRepository {
     }
     const obj = {
       sql: `UPDATE OR INSERT INTO ORD_SER (OS_CODIGO, OS_ORD, OS_SER, OS_VALOR, OS_NOME, OS_TIPO, OS_VALORR, OS_UNIDADE_MED, OS_QUANTIDADE)
-                 VALUES (${servico.OS_CODIGO}, ${codOrdem}, ${servico.OS_SER}, ${servico.OS_VALOR}, '${servico.OS_NOME.replace(
-        /'/g,
-        "''"
-      )}', '1', 
-                 ${servico.OS_VALOR}, '${servico.OS_UNIDADE_MED}', ${servico.OS_QUANTIDADE})  MATCHING (OS_CODIGO)`,
+                 VALUES (${servico.OS_CODIGO}, ${codOrdem}, ${servico.OS_SER}, ${servico.OS_VALOR}, '${escapeSqlWrite(servico.OS_NOME)}', '1', 
+                 ${servico.OS_VALOR}, '${escapeSqlWrite(servico.OS_UNIDADE_MED)}', ${servico.OS_QUANTIDADE})  MATCHING (OS_CODIGO)`,
     };
     try {
       const response = await api.post("/dataset", obj);
@@ -109,7 +103,7 @@ export default class OrdemRepository {
       sql: `UPDATE OR INSERT INTO ORD_EST (ORE_CODIGO, ORE_ORD, ORE_PRO, ORE_QUANTIDADE, ORE_VALOR, ORE_LUCRO, ORE_VALORR,
                  ORE_VALORL, ORE_VALORF, ORE_NOME, ORE_VALORC, ORE_VALORCM, ORE_ALIQICMS, ORE_EMBALAGEM)
                  VALUES (${produto.ORE_CODIGO}, ${codOrdem}, ${produto.ORE_PRO}, ${produto.ORE_QUANTIDADE}, ${produto.ORE_VALOR}, 0, ${produto.ORE_VALOR}, 0, 0,
-                 '${produto.ORE_NOME.replace(/'/g, "''")}', 0, 0, 0, '${produto.ORE_EMBALAGEM}')
+                 '${escapeSqlWrite(produto.ORE_NOME)}', 0, 0, 0, '${escapeSqlWrite(produto.ORE_EMBALAGEM)}')
                  MATCHING (ORE_CODIGO)`,
     };
     try {

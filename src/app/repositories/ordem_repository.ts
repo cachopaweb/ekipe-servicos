@@ -41,13 +41,7 @@ export default class OrdemRepository {
     let ordFatFinal = ordem.ORD_FAT && ordem.ORD_FAT > 0 ? ordem.ORD_FAT : 0;
     if (ordFatFinal === 0 && ordem.ORD_CODIGO && ordem.ORD_CODIGO > 0) {
       try {
-        const fatCheck = await api.post("/dataset", {
-          sql: `SELECT ORD_FAT FROM ORDENS WHERE ORD_CODIGO = ${ordem.ORD_CODIGO}`,
-        });
-        const fatRow = Array.isArray(fatCheck.data) ? fatCheck.data[0] : fatCheck.data;
-        if (Number(fatRow?.ORD_FAT || 0) > 0) {
-          ordFatFinal = Number(fatRow.ORD_FAT);
-        }
+        ordFatFinal = await this.buscaCodFaturaOS(ordem.ORD_CODIGO);
       } catch {
         // Segue com ordFatFinal = 0 se a consulta de preservação falhar
       }
@@ -271,6 +265,33 @@ export default class OrdemRepository {
     } catch (error) {
       throw new Error("erro ao deletar serviço");
     }
+  }
+
+  async buscaCodFaturaOS(ordCodigo: number, ordFat?: number | null): Promise<number> {
+    const fatDireta = Number(ordFat || 0);
+    if (fatDireta > 0) return fatDireta;
+    if (!ordCodigo || ordCodigo <= 0) return 0;
+
+    if (ordFat === undefined) {
+      const fatCheck = await api.post("/dataset", {
+        sql: `SELECT FIRST 1 ORD_FAT FROM ORDENS WHERE ORD_CODIGO = ${ordCodigo}`,
+      });
+      const fatRows = parseListResponse<{ ORD_FAT?: number }>(fatCheck.data);
+      const fatBanco = Number(fatRows[0]?.ORD_FAT || 0);
+      if (fatBanco > 0) return fatBanco;
+    }
+
+    const pfCheck = await api.post("/dataset", {
+      sql: `SELECT FIRST 1 PF_FAT
+            FROM PED_FAT
+            WHERE PF_COD_PED = ${ordCodigo}
+              AND PF_TABELA = 'ORDENS'
+              AND PF_FAT IS NOT NULL
+              AND PF_FAT > 0
+            ORDER BY PF_CODIGO DESC`,
+    });
+    const pfRows = parseListResponse<{ PF_FAT?: number }>(pfCheck.data);
+    return Number(pfRows[0]?.PF_FAT || 0);
   }
 
   async buscaTotalPagoOS(ordCodigo: number): Promise<number> {

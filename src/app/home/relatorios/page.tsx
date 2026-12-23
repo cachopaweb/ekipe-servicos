@@ -125,6 +125,14 @@ function formatarStatusOS(estado?: string): { label: string; className: string }
 
 const ITENS_POR_PAGINA = 100;
 
+const LABELS_STATUS_PAGAMENTO: Record<FiltroStatusPagamento, string> = {
+  nao_pagas: "Não pagas (pendentes)",
+  faturadas_aberto: "Faturadas em aberto",
+  pagas: "Pagas (quitadas)",
+  parciais: "Parciais",
+  todas: "Todas",
+};
+
 export default function RelatoriosPage() {
   const repo = useMemo(() => new RelatorioRepository(), []);
 
@@ -219,15 +227,38 @@ export default function RelatoriosPage() {
     content: () => printRef.current,
     documentTitle: `Relatorio_${isOS ? "OS" : "Empreitadas"}_Ekipe_${dataInicio || "inicio"}_${dataFim || "fim"}`,
     onAfterPrint: () => setPreparandoImpressao(false),
+    onPrintError: (_errorLocation, error) => {
+      console.error("Erro ao imprimir relatório:", error);
+      setPreparandoImpressao(false);
+      toastMixin.fire({
+        icon: "error",
+        title: "Erro ao preparar impressão",
+        text: "Não foi possível abrir a janela de impressão.",
+      });
+    },
     pageStyle: `
       @page {
         size: A4 landscape;
-        margin: 10mm 15mm;
+        margin: 10mm 12mm;
       }
       @media print {
         body {
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
+        }
+        table {
+          border-collapse: collapse;
+          width: 100%;
+        }
+        thead {
+          display: table-header-group;
+        }
+        tfoot {
+          display: table-row-group;
+        }
+        tr {
+          break-inside: avoid;
+          page-break-inside: avoid;
         }
       }
     `,
@@ -238,14 +269,21 @@ export default function RelatoriosPage() {
 
   useEffect(() => {
     if (!preparandoImpressao) return;
-    const raf = requestAnimationFrame(() => {
-      if (printRef.current) {
-        handlePrintRef.current();
-      } else {
-        setPreparandoImpressao(false);
-      }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (printRef.current) {
+          handlePrintRef.current();
+        } else {
+          setPreparandoImpressao(false);
+        }
+      });
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
   }, [preparandoImpressao]);
 
   const trocarAba = (novaAba: AbaRelatorio) => {
@@ -257,6 +295,7 @@ export default function RelatoriosPage() {
     setFiltroTexto("");
     setStatusPagamento("nao_pagas");
     setPaginaAtual(1);
+    setPreparandoImpressao(false);
     setTooltipServicos(null);
   };
 
@@ -462,6 +501,17 @@ export default function RelatoriosPage() {
     });
   };
 
+  const handleSolicitarImpressao = () => {
+    if (dadosFiltrados.length === 0) {
+      toastMixin.fire({
+        icon: "warning",
+        title: "Nenhum registro filtrado para imprimir",
+      });
+      return;
+    }
+    setPreparandoImpressao(true);
+  };
+
   const totalColunasTabela = 9;
 
   return (
@@ -517,13 +567,23 @@ export default function RelatoriosPage() {
 
           <button
             type="button"
-            onClick={() => setPreparandoImpressao(true)}
+            onClick={handleSolicitarImpressao}
             disabled={carregando || preparandoImpressao || dadosFiltrados.length === 0}
             className="ek-btn-primary disabled:opacity-45 disabled:cursor-not-allowed"
-            title="Imprimir relatório ou Salvar em PDF"
+            title={
+              isOS
+                ? "Imprimir ou salvar em PDF apenas as OS filtradas"
+                : "Imprimir ou salvar em PDF apenas as Empreitadas filtradas"
+            }
           >
             <Printer className="w-4 h-4" />
-            <span>{preparandoImpressao ? "Preparando..." : "Imprimir / PDF"}</span>
+            <span>
+              {preparandoImpressao
+                ? "Preparando..."
+                : isOS
+                ? "Imprimir OS / PDF"
+                : "Imprimir Empreitadas / PDF"}
+            </span>
           </button>
         </div>
       </div>
@@ -824,6 +884,23 @@ export default function RelatoriosPage() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={handleSolicitarImpressao}
+              disabled={carregando || preparandoImpressao || dadosFiltrados.length === 0}
+              className="h-7 px-2.5 rounded-[6px] border border-brand-border bg-brand-soft text-brand hover:bg-brand hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+              title={`Imprimir ${dadosFiltrados.length} registro(s) filtrado(s) (${isOS ? "Ordens de Serviço" : "Empreitadas"})`}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>
+                {preparandoImpressao
+                  ? "Preparando..."
+                  : isOS
+                  ? "Imprimir OS filtradas"
+                  : "Imprimir Empreitadas filtradas"}
+              </span>
+            </button>
+
             {totalPaginas > 1 && (
               <div className="flex items-center gap-1.5 text-xs">
                 <button
@@ -1163,6 +1240,8 @@ export default function RelatoriosPage() {
             ref={printRef}
             dados={dadosFiltrados}
             periodoStr={periodoStr}
+            statusPagamentoLabel={LABELS_STATUS_PAGAMENTO[statusPagamento]}
+            filtroTexto={filtroTexto.trim() || undefined}
             clienteNome={clienteSelecionadoNome}
             fornecedorNome={!isOS ? fornecedorSelecionadoNome : undefined}
             coordenadorNome={isOS ? coordenador || undefined : undefined}

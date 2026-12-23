@@ -7,7 +7,7 @@ import OrdemModel from "@/app/models/ordem_model";
 import OrdemRepository from "@/app/repositories/ordem_repository";
 import CaixaModel from "@/app/models/caixa_model";
 import CaixaRepository from "@/app/repositories/caixa_repository";
-import { GeraCodigo, IncrementaGenerator, FormatDate, horaFormatadaDB, dataHoraFormatadaDB } from "@/app/functions/utils";
+import { GeraCodigo, IncrementaGenerator, FormatDate, horaFormatadaDB, dataHoraFormatadaDB, normalizarDataPrevisao } from "@/app/functions/utils";
 import DAVRepository from "@/app/repositories/dav_repository";
 import OrdEstModel from "@/app/models/ord_est_model";
 import HisProRepository from "@/app/repositories/his_pro_repository";
@@ -19,7 +19,6 @@ import RecebimentosRepository from "@/app/repositories/recebimentos_repository";
 import MovimentacoesRepository from "@/app/repositories/movimentacoes_repository";
 import RecPgmRepository from "@/app/repositories/rec_pgm_repository";
 import { LIMITES_TEXTO_OS } from "@/app/constants/limites_texto";
-import api from "@/app/services/api";
 
 export default class OperacaoOrdens implements OperacoesStrategy {
     codFatura = 0;
@@ -73,20 +72,19 @@ export default class OperacaoOrdens implements OperacoesStrategy {
             let result = false;
             await this.ensureCaixa();
             const ordem = model as OrdemModel;
+            const repository = new OrdemRepository();
             if (ordem.ORD_CODIGO > 0) {
-                const checkRes = await api.post("/dataset", {
-                    sql: `SELECT ORD_FAT FROM ORDENS WHERE ORD_CODIGO = ${ordem.ORD_CODIGO}`,
-                });
-                const ordRow = Array.isArray(checkRes.data) ? checkRes.data[0] : checkRes.data;
-                if (Number(ordRow?.ORD_FAT || 0) > 0) {
-                    throw new Error(`Esta OS (#${ordem.ORD_CODIGO}) já foi faturada (Fatura #${ordRow.ORD_FAT}).`);
+                const fatExistente = await repository.buscaCodFaturaOS(ordem.ORD_CODIGO);
+                if (fatExistente > 0) {
+                    throw new Error(`Esta OS (#${ordem.ORD_CODIGO}) já foi faturada (Fatura #${fatExistente}).`);
                 }
             }
-            const repository = new OrdemRepository();
             if (!this.codFatura || this.codFatura <= 0) { this.codFatura = await IncrementaGenerator('GEN_FAT'); }
             ordem.ORD_FAT = this.codFatura;
             ordem.ORD_ESTADO = 'FINALIZADO';
-            ordem.ORD_DATAC = FormatDate(new Date());
+            if (!normalizarDataPrevisao(ordem.ORD_DATAC)) {
+                ordem.ORD_DATAC = FormatDate(new Date());
+            }
             this.nomeCliente = ordem.CLI_NOME;
             result = await repository.insereordem(ordem);
             if (ordem.itensOrdEst.length > 0){
@@ -251,7 +249,7 @@ export default class OperacaoOrdens implements OperacoesStrategy {
                         REC_FPG: 0,
                         REC_JUROS: pp.PP_JUROS,
                         REC_SITUACAO: 0,
-                        REC_TIPO: pp.DescricaoTipoPgm!,
+                        REC_TIPO: (pp.DescricaoTipoPgm || '').trim().slice(0, 20),
                         REC_VALOR: pp.PP_VALOR,
                         REC_VENCIMENTO: FormatDate(pp.PP_VENCIMENTO),
                     });
@@ -267,7 +265,7 @@ export default class OperacaoOrdens implements OperacoesStrategy {
                             MOV_DEBITO: 0,
                             MOV_DATA: FormatDate(new Date()),
                             MOV_DATAHORA: dataHoraFormatadaDB(),
-                            MOV_DESCRICAO: `OS - ${this.codFatura} - ${this.nomeCliente!}`,
+                            MOV_DESCRICAO: `OS - ${this.codFatura} - ${this.nomeCliente || ''}`.trim().slice(0, 80),
                             MOV_ESTADO: 'A',
                             MOV_NOME: 'ORDEM',
                             MOV_ORDENA: codMov,

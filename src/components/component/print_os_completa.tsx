@@ -184,6 +184,9 @@ export default function PrintOSCompleta({ codigoOrdem, onClose }: PrintOSComplet
           repOrdem.buscaTotalPagoOS(codigo).catch(() => 0),
         ]);
 
+      const codFat = await repOrdem.buscaCodFaturaOS(codigo, ordemData.ORD_FAT);
+      ordemData.ORD_FAT = codFat;
+
       setOrdem(ordemData);
       setProdutos(prodsData || []);
       setServicos(servsData || []);
@@ -209,7 +212,6 @@ export default function PrintOSCompleta({ codigoOrdem, onClose }: PrintOSComplet
       }
 
       // 3. Se OS faturada, carrega faturas / recebimentos
-      const codFat = Number(ordemData.ORD_FAT || 0);
       if (codFat > 0) {
         try {
           const recList = await repRecebimentos.getRecebimentosByFatura(codFat);

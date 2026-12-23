@@ -566,13 +566,17 @@ function OrcamentosContent() {
       const statusNormalizado = (ord.ORD_ESTADO || Status[0]).trim().toUpperCase();
       const previsaoFormatada = normalizarDataPrevisao(ord.ORD_PREVISAO_CONCLUSAO);
 
+      const codFatEfetivo = await repository.buscaCodFaturaOS(codigoOrdem, ord.ORD_FAT);
+      if (reqId !== loadRequestIdRef.current) return;
+      ord.ORD_FAT = codFatEfetivo;
+
       setDataAbertura(parseDataCalendario(ord.ORD_DATA));
       setNfs(ord.ORD_NFS ?? "");
       setObs(ord.ORD_OBS ?? "");
       setObs_adm(ord.ORD_OBS_ADM ?? "");
       setSolicitacao(ord.ORD_SOLICITACAO ?? "");
       setStatusOrdem(statusNormalizado);
-      setCodFatura(ord.ORD_FAT ?? 0);
+      setCodFatura(codFatEfetivo);
       setValorPorcentagemDesconto(ord.ORD_PORCENTAGEM_DESCONTO ?? 0);
       setValorDesconto(ord.ORD_VALOR_DESCONTO ?? 0);
 
@@ -1591,10 +1595,17 @@ function OrcamentosContent() {
             <ModalRecebimentos
               codFatura={codFatura}
               codigoOrdem={codigoOrdem}
+              clienteCodigo={clienteSelecionado.CODIGO}
               clienteNome={clienteSelecionado.NOME}
+              valorOrdem={Math.max(0, totalProdutos + totalServicos - (valorDesconto || 0))}
               funCodigo={idFuncionario || 1}
               onBaixaConcluida={() => carregaTotalPagoOS(codigoOrdem)}
-              onClose={() => setShowModalRecebimentos(false)}
+              onClose={() => {
+                setShowModalRecebimentos(false);
+                if (codigoOrdem > 0) {
+                  carregaTotalPagoOS(codigoOrdem);
+                }
+              }}
             />
           }
         />

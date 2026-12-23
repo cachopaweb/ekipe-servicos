@@ -9,6 +9,8 @@ import { mascaraMoeda } from "@/app/functions/utils";
 interface PrintRelatorioEmpreitadasProps {
   dados: ItemRelatorioEmpreitada[];
   periodoStr: string;
+  statusPagamentoLabel?: string;
+  filtroTexto?: string;
   clienteNome?: string;
   fornecedorNome?: string;
   coordenadorNome?: string;
@@ -26,7 +28,19 @@ function formatarData(dataStr?: string): string {
 }
 
 export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelatorioEmpreitadasProps>(
-  ({ dados, periodoStr, clienteNome, fornecedorNome, coordenadorNome, tipo = "os" }, ref) => {
+  (
+    {
+      dados,
+      periodoStr,
+      statusPagamentoLabel,
+      filtroTexto,
+      clienteNome,
+      fornecedorNome,
+      coordenadorNome,
+      tipo = "os",
+    },
+    ref
+  ) => {
     const isOS = tipo === "os";
     const totalEmitido = dados.reduce((acc, curr) => acc + (curr.EMP_VALOR || 0), 0);
     const totalRecebido = dados.reduce((acc, curr) => acc + (curr.VALOR_RECEBIDO || 0), 0);
@@ -42,12 +56,26 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
         <style dangerouslySetInnerHTML={{ __html: `
           @page {
             size: A4 landscape;
-            margin: 10mm 15mm;
+            margin: 10mm 12mm;
           }
           @media print {
             body {
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
+            }
+            table {
+              border-collapse: collapse;
+              width: 100%;
+            }
+            thead {
+              display: table-header-group;
+            }
+            tfoot {
+              display: table-row-group;
+            }
+            tr {
+              break-inside: avoid;
+              page-break-inside: avoid;
             }
           }
         `}} />
@@ -71,6 +99,11 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
             <p>
               <span className="font-bold">Período:</span> {periodoStr}
             </p>
+            {statusPagamentoLabel && (
+              <p>
+                <span className="font-bold">Status:</span> {statusPagamentoLabel}
+              </p>
+            )}
             {clienteNome && (
               <p>
                 <span className="font-bold">Cliente:</span> {clienteNome}
@@ -86,6 +119,11 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
                 <span className="font-bold">Coordenador:</span> {coordenadorNome}
               </p>
             )}
+            {filtroTexto && (
+              <p>
+                <span className="font-bold">Busca:</span> &ldquo;{filtroTexto}&rdquo;
+              </p>
+            )}
             <p className="text-gray-500 text-[10px]">
               Emitido em: {new Date().toLocaleDateString("pt-BR")} às{" "}
               {new Date().toLocaleTimeString("pt-BR")}
@@ -94,7 +132,7 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
         </div>
 
         {/* Resumo Executivo */}
-        <div className="grid grid-cols-4 gap-3 mb-3 p-2.5 bg-gray-50 border border-gray-300 rounded text-center">
+        <div className="grid grid-cols-5 gap-3 mb-3 p-2.5 bg-gray-50 border border-gray-300 rounded text-center">
           <div>
             <span className="text-[10px] uppercase text-gray-500 font-bold block">
               {isOS ? "Total OS" : "Total Empreitadas"}
@@ -107,7 +145,7 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
           </div>
           <div>
             <span className="text-[10px] uppercase text-gray-500 font-bold block">
-              {isOS ? "Total Valor" : "Total Valor NF"}
+              {isOS ? "Total Faturado" : "Total Empreitadas"}
             </span>
             <span className="text-sm font-bold font-mono">{mascaraMoeda(totalEmitido)}</span>
           </div>
@@ -116,6 +154,14 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
               {isOS ? "Total Recebido" : "Total Pago"}
             </span>
             <span className="text-sm font-bold font-mono text-emerald-800">{mascaraMoeda(totalRecebido)}</span>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase text-gray-500 font-bold block">
+              {isOS ? "Saldo a Receber" : "Saldo a Pagar"}
+            </span>
+            <span className={`text-sm font-bold font-mono ${totalPendente > 0 ? "text-amber-800" : "text-gray-700"}`}>
+              {mascaraMoeda(totalPendente)}
+            </span>
           </div>
         </div>
 
@@ -193,7 +239,7 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
                 );
 
                 return isOS ? (
-                  <tr key={`${item.EMP_CODIGO}_${index}`} className="border-b border-gray-300">
+                  <tr key={`${item.EMP_CODIGO}_${index}`} className="border-b border-gray-300 break-inside-avoid">
                     <td className="border border-black p-1 font-mono font-bold break-words">
                       OS #{item.EMP_ORD}
                     </td>
@@ -240,7 +286,7 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
                     </td>
                   </tr>
                 ) : (
-                  <tr key={`${item.EMP_CODIGO}_${index}`} className="border-b border-gray-300">
+                  <tr key={`${item.EMP_CODIGO}_${index}`} className="border-b border-gray-300 break-inside-avoid">
                     <td className="border border-black p-1 font-mono break-words">
                       <div className="font-bold">OS #{item.EMP_ORD}</div>
                       <div className="text-[9px] text-gray-600">Emp. #{item.EMP_CODIGO}</div>
@@ -308,7 +354,7 @@ export const PrintRelatorioEmpreitadas = forwardRef<HTMLDivElement, PrintRelator
             )}
           </tbody>
           <tfoot>
-            <tr className="bg-gray-100 font-bold border-t-2 border-black">
+            <tr className="bg-gray-100 font-bold border-t-2 border-black break-inside-avoid">
               <td colSpan={2} className="border border-black p-1.5 uppercase text-left break-words">
                 Totais ({dados.length} {isOS ? "OS" : "Empreitadas"})
               </td>
